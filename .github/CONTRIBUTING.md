@@ -27,7 +27,21 @@ Submit PRs [here](https://github.com/tannin-app/dxmt/pulls).
 
 ## Building
 
-See [Building](README.md#building).
+The x86_64 engine, from DXMT's `docs/DEVELOPMENT.md` and `.github/workflows/ci.yml`. LLVM 15.0.7
+is built for x86_64 first, and the Wine of the engine gives the headers, `winebuild` and the import
+libraries:
+
+```bash
+brew install meson ninja cmake mingw-w64
+meson setup --cross-file build-win64.txt --native-file .github/native-x86_64.txt \
+  -Dnative_llvm_path=<llvm 15 for x86_64> -Dwine_install_path=<engine> build64 --buildtype release
+meson compile -C build64
+meson setup --cross-file build-win32.txt --native-file .github/native-x86_64.txt \
+  -Dwine_install_path=<engine> build32 --buildtype release
+meson compile -C build32
+```
+
+On Apple silicon the native file makes the unix library `winemetal.so` an x86_64 file.
 
 ## Contacting maintainers
 
