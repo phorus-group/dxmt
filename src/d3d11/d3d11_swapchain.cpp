@@ -885,6 +885,33 @@ public:
       WaitForPlay(fps, passes, now);
     else
       CompareSecond(fps, passes);
+    WriteStatus(now);
+  }
+
+  void WriteStatus(std::chrono::steady_clock::time_point now) {
+    std::string path = MeasurementFile(".state");
+    bool stopped = measure_failed_ >= 6;
+    if (measure_done_ && !stopped) {
+      DeleteFileA(path.c_str());
+      return;
+    }
+    const char *phase = stopped ? "stopped" : measure_step_ >= 0 ? "measure" : now - measure_start_ < std::chrono::seconds(60) ? "start" : "steady";
+    auto waited = std::chrono::duration_cast<std::chrono::seconds>(now - measure_start_).count();
+    size_t kept = std::count_if(measure_runs_.begin(), measure_runs_.end(), [](auto &run) { return run.keep; });
+    std::string text = std::format(
+        "phase {}\nwait {} 60\nsteady {} 20\nwindow {} 4\nsecond {} 6\nrun {}\nfailed {} 6\nagreed {} 2\n", phase,
+        std::min<long long>(waited, 60), std::min(measure_steady_seconds_, 20), std::max(measure_step_ + 1, 0),
+        measure_window_second_, measure_runs_.size() + measure_failed_ + (measure_step_ >= 0 ? 1 : 0), measure_failed_,
+        std::max(kept, measure_runs_.size() - kept)
+    );
+    if (!measure_reason_.empty())
+      text += "reason " + measure_reason_ + "\n";
+    std::string temporary = path + ".tmp";
+    if (FILE *file = fopen(temporary.c_str(), "w")) {
+      fputs(text.c_str(), file);
+      fclose(file);
+      MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
   }
 
   void WaitForPlay(double fps, double passes, std::chrono::steady_clock::time_point now) {
@@ -930,9 +957,10 @@ public:
     auto close = [](double a, double b, double within) { return std::abs(a - b) <= std::max(a, b) * within; };
     double low = *std::min_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
     double high = *std::max_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
-    bool clean = close(measure_fps_[0], measure_fps_[3], 0.1) && close(measure_fps_[1], measure_fps_[2], 0.1) &&
-                 close(low, high, 0.25);
+    bool steady = close(measure_fps_[0], measure_fps_[3], 0.1) && close(measure_fps_[1], measure_fps_[2], 0.1);
+    bool clean = steady && close(low, high, 0.25);
     if (!clean) {
+      measure_reason_ = steady ? "scene" : "fps";
       if (++measure_failed_ >= 6)
         measure_done_ = true;
       return;
@@ -961,12 +989,12 @@ public:
     ));
   }
 
-  std::string MeasurementFile() {
+  std::string MeasurementFile(const char *extension = ".txt") {
     char module[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, module, MAX_PATH);
     std::string exe = module;
     exe = exe.substr(exe.find_last_of("\\/") + 1);
-    return measure_path_ + "\\" + exe + ".txt";
+    return measure_path_ + "\\" + exe + extension;
   }
 
   void ReadMeasurement() {
@@ -1299,6 +1327,7 @@ private:
   double measure_window_passes_ = 0;
   double measure_window_passes_all_[4] = {};
   int measure_failed_ = 0;
+  std::string measure_reason_;
   double measure_fps_[4] = {};
   std::vector<MeasureRun> measure_runs_;
   std::atomic<uint32_t> last_render_passes_ = 0;

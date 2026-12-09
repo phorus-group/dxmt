@@ -15,6 +15,8 @@ With `auto`, set `DXMT_METALFX_MEASURE` to a Windows folder to compare the frame
 
 When two comparisons agree, the swapchain keeps the upscaler if its frame rate with it is at least `DXMT_METALFX_MEASURE_KEEP` times the rate without, 0.97 when the variable is not set, and turns it off at once otherwise. It writes `<program>.txt` in that folder with the lines `input WxH`, `output WxH`, `on <fps>`, `off <fps>`, `runs <n>` and one `run` line per counted comparison with the frame rates of its four parts in order, or `full WxH` when the game plays at the window's size and there is nothing to compare. A swapchain that finds the file applies it and does not measure again.
 
+While it measures, the swapchain writes `<program>.state` in the same folder once a second, so a launcher can show the progress. Its lines are `phase` with `start` for the first 60 seconds, `steady` while it waits for steady play, `measure` during a comparison or `stopped` after six comparisons that did not count, then `wait`, `steady`, `window`, `second`, `failed` and `agreed`, each with its value and its limit, `run` with the number of the current or last comparison, and `reason` with `fps` or `scene` for why the last comparison did not count. The file is replaced, never written in place, and it is deleted when `<program>.txt` is written. After the sixth comparison that did not count it stays with `phase stopped`.
+
 ### Metal Frame Pacing
 
 `d3d11.preferredMaxFrameRate` can be set to enforce the application's frame pacing being controled by Metal. The value must be a factor of your display's refresh rate. (e.g. 15/30/40/60/120 is valid for a 120hz display).
