@@ -24,6 +24,7 @@
 #include "dxmt_info.hpp"
 #include "dxmt_presenter.hpp"
 #include <atomic>
+#include <chrono>
 #include <cfloat>
 #include <format>
 
@@ -140,7 +141,13 @@ public:
     }
 
     if constexpr (EnableMetalFX) {
-      scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
+      if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "auto") {
+        fit_window_ = true;
+        measure_path_ = env::getEnvVar("DXMT_METALFX_MEASURE");
+        measure_start_ = std::chrono::steady_clock::now();
+      } else {
+        scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
+      }
     }
 
     presenter = Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_,
@@ -501,6 +508,24 @@ public:
       backbuffer_desc_.Height = desc_.Height;
     }
 
+    if (measure_step_ >= 0 && measure_step_ < 4) {
+      measure_step_ = -1;
+      measure_start_ = std::chrono::steady_clock::now();
+    }
+    measure_plain_ = false;
+    output_width_ = desc_.Width * scale_factor;
+    output_height_ = desc_.Height * scale_factor;
+    upscale_ = EnableMetalFX && scale_factor > 1.0f;
+    if (fit_window_) {
+      uint32_t window_width = 0, window_height = 0;
+      wsi::getWindowSize(hWnd, &window_width, &window_height);
+      upscale_ = window_width > desc_.Width && window_height > desc_.Height;
+      if (upscale_) {
+        output_width_ = window_width;
+        output_height_ = window_height;
+      }
+    }
+
     ApplyLayerProps();
 
     backbuffer_desc_.Format = desc_.Format;
@@ -515,10 +540,13 @@ public:
     backbuffer_->Release();
 
     if constexpr (EnableMetalFX) {
-      D3D11_TEXTURE2D_DESC1 upscaled_desc_ = backbuffer_desc_;
-      upscaled_desc_.Height *= scale_factor;
-      upscaled_desc_.Width *= scale_factor;
       upscaled_backbuffer_ = nullptr;
+      metalfx_scaler = nullptr;
+      if (!upscale_)
+        return S_OK;
+      D3D11_TEXTURE2D_DESC1 upscaled_desc_ = backbuffer_desc_;
+      upscaled_desc_.Height = output_height_;
+      upscaled_desc_.Width = output_width_;
       if (FAILED(dxmt::CreateDeviceTexture2D(
               device_, &upscaled_desc_, nullptr, reinterpret_cast<ID3D11Texture2D1 **>(&upscaled_backbuffer_)
           )))
@@ -527,8 +555,8 @@ public:
       WMTFXSpatialScalerInfo info;
       info.input_height = desc_.Height;
       info.input_width = desc_.Width;
-      info.output_height = desc_.Height * scale_factor;
-      info.output_width = desc_.Width * scale_factor;
+      info.output_height = output_height_;
+      info.output_width = output_width_;
       info.color_format = backbuffer_->texture()->pixelFormat();
       info.output_format =upscaled_backbuffer_->texture()->pixelFormat();
       metalfx_scaler = new SpatialScaler(device_->GetMTLDevice(), info);
@@ -585,9 +613,10 @@ public:
                               ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
                               : colorspace_,
                           LayerSupportEDR());
+    bool plain = !upscale_;
     if (presenter->changeLayerProperties(
-            ConvertSwapChainFormat(desc_.Format), target_color_space, desc_.Width * scale_factor,
-            desc_.Height * scale_factor, desc_.SampleDesc.Count
+            ConvertSwapChainFormat(desc_.Format), target_color_space, plain ? desc_.Width : output_width_,
+            plain ? desc_.Height : output_height_, desc_.SampleDesc.Count
         ))
       device_context_->WaitUntilGPUIdle();
   };
@@ -779,25 +808,31 @@ public:
       auto output = static_cast<MTLDXGIOutput *>(target_.ptr());
       presenter->changeGammaRamp(output->GetGammaRamp());
     }
+    bool upscaled_present = false;
     if constexpr (EnableMetalFX) {
-      chunk->emitcc([
-        this, vsync_duration, backbuffer = backbuffer_->texture(),
-        sync_state = SyncFrame(++presentation_count_),
-        upscaled = upscaled_backbuffer_->texture(),
-        scaler = this->metalfx_scaler, state = presenter->synchronizeLayerProperties()
-      ](ArgumentEncodingContext &ctx) mutable {
-        auto &scaler_info = ctx.currentFrameStatistics().last_scaler_info;
-        scaler_info.type = ScalerType::Spatial;
-        scaler_info.input_width = backbuffer->width();
-        scaler_info.input_height = backbuffer->height();
-        scaler_info.output_width = upscaled->width();
-        scaler_info.output_height = upscaled->height();
-        ctx.upscale(backbuffer, upscaled, scaler);
-        ctx.present(upscaled, presenter, vsync_duration, state.metadata);
-        ReleaseSemaphore(present_semaphore_, 1, nullptr);
-        this->UpdateStatistics(ctx.queue().statistics, ctx.currentFrameId());
-      });
-    } else {
+      MeasureFrame();
+      if (upscale_ && !measure_plain_) {
+        upscaled_present = true;
+        chunk->emitcc([
+          this, vsync_duration, backbuffer = backbuffer_->texture(),
+          sync_state = SyncFrame(++presentation_count_),
+          upscaled = upscaled_backbuffer_->texture(),
+          scaler = this->metalfx_scaler, state = presenter->synchronizeLayerProperties()
+        ](ArgumentEncodingContext &ctx) mutable {
+          auto &scaler_info = ctx.currentFrameStatistics().last_scaler_info;
+          scaler_info.type = ScalerType::Spatial;
+          scaler_info.input_width = backbuffer->width();
+          scaler_info.input_height = backbuffer->height();
+          scaler_info.output_width = upscaled->width();
+          scaler_info.output_height = upscaled->height();
+          ctx.upscale(backbuffer, upscaled, scaler);
+          ctx.present(upscaled, presenter, vsync_duration, state.metadata);
+          ReleaseSemaphore(present_semaphore_, 1, nullptr);
+          this->UpdateStatistics(ctx.queue().statistics, ctx.currentFrameId());
+        });
+      }
+    }
+    if (!upscaled_present) {
       chunk->emitcc([
         this, vsync_duration, state = presenter->synchronizeLayerProperties(),
         sync_state = SyncFrame(++presentation_count_),
@@ -816,6 +851,60 @@ public:
 
     return hr;
   };
+
+  void MeasureFrame() {
+    using namespace std::chrono;
+    if (measure_path_.empty() || measure_step_ >= 4)
+      return;
+    auto now = steady_clock::now();
+    if (measure_step_ < 0) {
+      if (now - measure_start_ < seconds(90))
+        return;
+      if (!upscale_) {
+        WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
+        measure_step_ = 4;
+        return;
+      }
+      BeginMeasureWindow(0, now);
+      return;
+    }
+    if (now < measure_window_start_)
+      return;
+    measure_frames_++;
+    double elapsed = duration<double>(now - measure_window_start_).count();
+    if (elapsed < 5.0)
+      return;
+    measure_fps_[measure_step_] = measure_frames_ / elapsed;
+    if (measure_step_ == 3) {
+      measure_step_ = 4;
+      measure_plain_ = false;
+      WriteMeasurement(std::format(
+          "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\n", desc_.Width, desc_.Height, output_width_,
+          output_height_, (measure_fps_[0] + measure_fps_[3]) / 2, (measure_fps_[1] + measure_fps_[2]) / 2
+      ));
+      return;
+    }
+    BeginMeasureWindow(measure_step_ + 1, now);
+  }
+
+  void BeginMeasureWindow(int step, std::chrono::steady_clock::time_point now) {
+    measure_step_ = step;
+    measure_plain_ = step == 1 || step == 2;
+    measure_frames_ = 0;
+    measure_window_start_ = now + std::chrono::seconds(1);
+  }
+
+  void WriteMeasurement(const std::string &text) {
+    char module[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, module, MAX_PATH);
+    std::string exe = module;
+    exe = exe.substr(exe.find_last_of("\\/") + 1);
+    std::string path = measure_path_ + "\\" + exe + ".txt";
+    if (FILE *file = fopen(path.c_str(), "w")) {
+      fputs(text.c_str(), file);
+      fclose(file);
+    }
+  }
 
   void UpdateStatistics(const FrameStatisticsContainer& statistics, uint64_t frame_id) {
     hud.begin();
@@ -1091,6 +1180,17 @@ private:
   std::conditional<EnableMetalFX, Rc<SpatialScaler>, std::monostate>::type metalfx_scaler;
   std::conditional<EnableMetalFX, Com<D3D11ResourceCommon>, std::monostate>::type upscaled_backbuffer_;
   float scale_factor = 1.0;
+  bool fit_window_ = false;
+  bool upscale_ = false;
+  uint32_t output_width_ = 0;
+  uint32_t output_height_ = 0;
+  std::string measure_path_;
+  int measure_step_ = -1;
+  bool measure_plain_ = false;
+  uint32_t measure_frames_ = 0;
+  double measure_fps_[4] = {};
+  std::chrono::steady_clock::time_point measure_start_;
+  std::chrono::steady_clock::time_point measure_window_start_;
 };
 
 HRESULT
@@ -1124,7 +1224,8 @@ CreateSwapChain(
   if (ConvertSwapChainFormat(pDesc->Format) == WMTPixelFormatInvalid) {
     return E_INVALIDARG;
   }
-  if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "1") {
+  auto metalfx_spatial = env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN");
+  if (metalfx_spatial == "1" || metalfx_spatial == "auto") {
     if (pDevice->GetMTLDevice().supportsFXSpatialScaler()) {
       *ppSwapChain = new MTLD3D11SwapChain<true>(
           pFactory, pDevice, layer_factory.ptr(), hWnd, pDesc, pFullscreenDesc
