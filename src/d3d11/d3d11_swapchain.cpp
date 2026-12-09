@@ -144,7 +144,12 @@ public:
       if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "auto") {
         fit_window_ = true;
         measure_path_ = env::getEnvVar("DXMT_METALFX_MEASURE");
+        auto keep = env::getEnvVar("DXMT_METALFX_MEASURE_KEEP");
+        if (!keep.empty())
+          measure_keep_ = std::stod(keep);
         measure_start_ = std::chrono::steady_clock::now();
+        measure_second_start_ = measure_start_;
+        ReadMeasurement();
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
       }
@@ -508,9 +513,9 @@ public:
       backbuffer_desc_.Height = desc_.Height;
     }
 
-    if (measure_step_ >= 0 && measure_step_ < 4) {
+    if (measure_step_ >= 0) {
       measure_step_ = -1;
-      measure_start_ = std::chrono::steady_clock::now();
+      measure_steady_seconds_ = 0;
     }
     measure_plain_ = false;
     output_width_ = desc_.Width * scale_factor;
@@ -811,7 +816,7 @@ public:
     bool upscaled_present = false;
     if constexpr (EnableMetalFX) {
       MeasureFrame();
-      if (upscale_ && !measure_plain_) {
+      if (upscale_ && !measure_plain_ && !upscaler_off_) {
         upscaled_present = true;
         chunk->emitcc([
           this, vsync_duration, backbuffer = backbuffer_->texture(),
@@ -854,52 +859,127 @@ public:
 
   void MeasureFrame() {
     using namespace std::chrono;
-    if (measure_path_.empty() || measure_step_ >= 4)
+    if (measure_path_.empty() || measure_done_)
       return;
     auto now = steady_clock::now();
-    if (measure_step_ < 0) {
-      if (now - measure_start_ < seconds(90))
-        return;
-      if (!upscale_) {
-        WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
-        measure_step_ = 4;
-        return;
-      }
-      BeginMeasureWindow(0, now);
-      return;
-    }
-    if (now < measure_window_start_)
-      return;
     measure_frames_++;
-    double elapsed = duration<double>(now - measure_window_start_).count();
-    if (elapsed < 5.0)
+    measure_passes_ += last_render_passes_.load(std::memory_order_relaxed);
+    double elapsed = duration<double>(now - measure_second_start_).count();
+    if (elapsed < 1.0)
       return;
-    measure_fps_[measure_step_] = measure_frames_ / elapsed;
-    if (measure_step_ == 3) {
-      measure_step_ = 4;
-      measure_plain_ = false;
-      WriteMeasurement(std::format(
-          "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\n", desc_.Width, desc_.Height, output_width_,
-          output_height_, (measure_fps_[0] + measure_fps_[3]) / 2, (measure_fps_[1] + measure_fps_[2]) / 2
-      ));
+    double fps = measure_frames_ / elapsed;
+    double passes = double(measure_passes_) / measure_frames_;
+    measure_frames_ = 0;
+    measure_passes_ = 0;
+    measure_second_start_ = now;
+    if (measure_step_ < 0)
+      WaitForPlay(fps, passes, now);
+    else
+      CompareSecond(fps, passes);
+  }
+
+  void WaitForPlay(double fps, double passes, std::chrono::steady_clock::time_point now) {
+    measure_peak_passes_ = std::max(measure_peak_passes_, passes);
+    bool heavy = passes >= 1 && passes >= measure_peak_passes_ / 2;
+    bool steady = measure_last_fps_ > 0 && std::abs(fps - measure_last_fps_) <= measure_last_fps_ * 0.1;
+    measure_last_fps_ = fps;
+    measure_steady_seconds_ = heavy && steady ? measure_steady_seconds_ + 1 : 0;
+    if (measure_steady_seconds_ < 20 || now - measure_start_ < std::chrono::seconds(60))
+      return;
+    if (!upscale_) {
+      WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
+      measure_done_ = true;
       return;
     }
-    BeginMeasureWindow(measure_step_ + 1, now);
+    measure_step_ = 0;
+    measure_window_second_ = 0;
+    measure_window_fps_ = 0;
+    measure_window_passes_ = 0;
+    measure_plain_ = false;
   }
 
-  void BeginMeasureWindow(int step, std::chrono::steady_clock::time_point now) {
-    measure_step_ = step;
-    measure_plain_ = step == 1 || step == 2;
-    measure_frames_ = 0;
-    measure_window_start_ = now + std::chrono::seconds(1);
+  void CompareSecond(double fps, double passes) {
+    if (measure_window_second_++ > 0) {
+      measure_window_fps_ += fps / 5;
+      measure_window_passes_ += passes / 5;
+    }
+    if (measure_window_second_ <= 5)
+      return;
+    measure_fps_[measure_step_] = measure_window_fps_;
+    measure_window_passes_all_[measure_step_] = measure_window_passes_;
+    measure_window_second_ = 0;
+    measure_window_fps_ = 0;
+    measure_window_passes_ = 0;
+    if (measure_step_ < 3) {
+      measure_step_++;
+      measure_plain_ = measure_step_ == 1 || measure_step_ == 2;
+      return;
+    }
+    measure_step_ = -1;
+    measure_plain_ = false;
+    measure_steady_seconds_ = 0;
+    auto close = [](double a, double b, double within) { return std::abs(a - b) <= std::max(a, b) * within; };
+    double low = *std::min_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
+    double high = *std::max_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
+    bool clean = close(measure_fps_[0], measure_fps_[3], 0.1) && close(measure_fps_[1], measure_fps_[2], 0.1) &&
+                 close(low, high, 0.25);
+    if (!clean) {
+      if (++measure_failed_ >= 6)
+        measure_done_ = true;
+      return;
+    }
+    double with = (measure_fps_[0] + measure_fps_[3]) / 2, without = (measure_fps_[1] + measure_fps_[2]) / 2;
+    bool keep = with >= without * measure_keep_;
+    measure_runs_.push_back({with, without, keep});
+    size_t agreeing = std::count_if(measure_runs_.begin(), measure_runs_.end(), [keep](auto &run) { return run.keep == keep; });
+    if (agreeing < 2)
+      return;
+    double sum_with = 0, sum_without = 0;
+    for (auto &run : measure_runs_) {
+      if (run.keep == keep) {
+        sum_with += run.with;
+        sum_without += run.without;
+      }
+    }
+    measure_done_ = true;
+    upscaler_off_ = !keep;
+    WriteMeasurement(std::format(
+        "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\nruns {}\n", desc_.Width, desc_.Height, output_width_,
+        output_height_, sum_with / agreeing, sum_without / agreeing, measure_runs_.size()
+    ));
   }
 
-  void WriteMeasurement(const std::string &text) {
+  std::string MeasurementFile() {
     char module[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, module, MAX_PATH);
     std::string exe = module;
     exe = exe.substr(exe.find_last_of("\\/") + 1);
-    std::string path = measure_path_ + "\\" + exe + ".txt";
+    return measure_path_ + "\\" + exe + ".txt";
+  }
+
+  void ReadMeasurement() {
+    if (measure_path_.empty())
+      return;
+    FILE *file = fopen(MeasurementFile().c_str(), "r");
+    if (!file)
+      return;
+    char line[128];
+    double with = -1, without = -1;
+    while (fgets(line, sizeof(line), file)) {
+      sscanf(line, "on %lf", &with);
+      sscanf(line, "off %lf", &without);
+      if (strncmp(line, "full", 4) == 0)
+        measure_done_ = true;
+    }
+    fclose(file);
+    if (with >= 0 && without >= 0) {
+      measure_done_ = true;
+      upscaler_off_ = with < without * measure_keep_;
+    }
+  }
+
+  void WriteMeasurement(const std::string &text) {
+    std::string path = MeasurementFile();
     if (FILE *file = fopen(path.c_str(), "w")) {
       fputs(text.c_str(), file);
       fclose(file);
@@ -907,6 +987,7 @@ public:
   }
 
   void UpdateStatistics(const FrameStatisticsContainer& statistics, uint64_t frame_id) {
+    last_render_passes_.store(statistics.at(frame_id - 1).render_pass_count, std::memory_order_relaxed);
     hud.begin();
     auto &frame = statistics.at(frame_id - 1); // show the previous one frame statistics
     auto &average = statistics.average();
@@ -1184,13 +1265,32 @@ private:
   bool upscale_ = false;
   uint32_t output_width_ = 0;
   uint32_t output_height_ = 0;
+  struct MeasureRun {
+    double with;
+    double without;
+    bool keep;
+  };
   std::string measure_path_;
+  double measure_keep_ = 0.97;
   int measure_step_ = -1;
   bool measure_plain_ = false;
+  bool measure_done_ = false;
+  bool upscaler_off_ = false;
   uint32_t measure_frames_ = 0;
+  uint64_t measure_passes_ = 0;
+  double measure_peak_passes_ = 0;
+  double measure_last_fps_ = 0;
+  int measure_steady_seconds_ = 0;
+  int measure_window_second_ = 0;
+  double measure_window_fps_ = 0;
+  double measure_window_passes_ = 0;
+  double measure_window_passes_all_[4] = {};
+  int measure_failed_ = 0;
   double measure_fps_[4] = {};
+  std::vector<MeasureRun> measure_runs_;
+  std::atomic<uint32_t> last_render_passes_ = 0;
   std::chrono::steady_clock::time_point measure_start_;
-  std::chrono::steady_clock::time_point measure_window_start_;
+  std::chrono::steady_clock::time_point measure_second_start_;
 };
 
 HRESULT
