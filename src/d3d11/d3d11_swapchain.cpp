@@ -881,26 +881,55 @@ public:
     measure_frames_ = 0;
     measure_passes_ = 0;
     measure_second_start_ = now;
-    if (measure_step_ < 0)
-      WaitForPlay(fps, passes, now);
-    else
+    if (TakeStartRequest() && measure_step_ < 0)
+      StartComparison();
+    bool front = InFront();
+    if (!front || elapsed > 2.0) {
+      measure_paused_ = !front;
+      measure_resume_ = true;
+      measure_window_second_ = 0;
+      measure_window_fps_ = 0;
+      measure_window_passes_ = 0;
+    } else if (measure_resume_) {
+      measure_paused_ = false;
+      measure_resume_ = false;
+      measure_last_fps_ = fps;
+    } else if (measure_step_ < 0) {
+      WaitForPlay(fps, passes);
+    } else {
       CompareSecond(fps, passes);
-    WriteStatus(now);
+    }
+    WriteStatus();
   }
 
-  void WriteStatus(std::chrono::steady_clock::time_point now) {
+  bool InFront() {
+    HWND front = GetForegroundWindow();
+    DWORD process = 0;
+    if (front)
+      GetWindowThreadProcessId(front, &process);
+    return process == GetCurrentProcessId() && !IsIconic(hWnd);
+  }
+
+  bool TakeStartRequest() {
+    std::string path = MeasurementFile(".start");
+    if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+      return false;
+    DeleteFileA(path.c_str());
+    return true;
+  }
+
+  void WriteStatus() {
     std::string path = MeasurementFile(".state");
     bool stopped = measure_failed_ >= 6;
     if (measure_done_ && !stopped) {
       DeleteFileA(path.c_str());
       return;
     }
-    const char *phase = stopped ? "stopped" : measure_step_ >= 0 ? "measure" : now - measure_start_ < std::chrono::seconds(60) ? "start" : "steady";
-    auto waited = std::chrono::duration_cast<std::chrono::seconds>(now - measure_start_).count();
+    const char *phase = stopped ? "stopped" : measure_step_ >= 0 ? "measure" : measure_play_seconds_ < 60 ? "start" : "steady";
     size_t kept = std::count_if(measure_runs_.begin(), measure_runs_.end(), [](auto &run) { return run.keep; });
     std::string text = std::format(
-        "phase {}\nwait {} 60\nsteady {} 20\nwindow {} 4\nsecond {} 6\nrun {}\nfailed {} 6\nagreed {} 2\n", phase,
-        std::min<long long>(waited, 60), std::min(measure_steady_seconds_, 20), std::max(measure_step_ + 1, 0),
+        "phase {}\npaused {}\nwait {} 60\nsteady {} 20\nwindow {} 4\nsecond {} 6\nrun {}\nfailed {} 6\nagreed {} 2\n", phase,
+        measure_paused_ ? 1 : 0, std::min(measure_play_seconds_, 60), std::min(measure_steady_seconds_, 20), std::max(measure_step_ + 1, 0),
         measure_window_second_, measure_runs_.size() + measure_failed_ + (measure_step_ >= 0 ? 1 : 0), measure_failed_,
         std::max(kept, measure_runs_.size() - kept)
     );
@@ -914,14 +943,19 @@ public:
     }
   }
 
-  void WaitForPlay(double fps, double passes, std::chrono::steady_clock::time_point now) {
+  void WaitForPlay(double fps, double passes) {
+    measure_play_seconds_++;
     measure_peak_passes_ = std::max(measure_peak_passes_, passes);
     bool heavy = passes >= 1 && passes >= measure_peak_passes_ / 2;
     bool steady = measure_last_fps_ > 0 && std::abs(fps - measure_last_fps_) <= measure_last_fps_ * 0.1;
     measure_last_fps_ = fps;
     measure_steady_seconds_ = heavy && steady ? measure_steady_seconds_ + 1 : 0;
-    if (measure_steady_seconds_ < 20 || now - measure_start_ < std::chrono::seconds(60))
+    if (measure_steady_seconds_ < 20 || measure_play_seconds_ < 60)
       return;
+    StartComparison();
+  }
+
+  void StartComparison() {
     if (!upscale_) {
       WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
       measure_done_ = true;
@@ -1328,6 +1362,9 @@ private:
   double measure_window_passes_all_[4] = {};
   int measure_failed_ = 0;
   std::string measure_reason_;
+  int measure_play_seconds_ = 0;
+  bool measure_paused_ = false;
+  bool measure_resume_ = false;
   double measure_fps_[4] = {};
   std::vector<MeasureRun> measure_runs_;
   std::atomic<uint32_t> last_render_passes_ = 0;
