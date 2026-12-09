@@ -524,6 +524,15 @@ public:
     if (fit_window_) {
       uint32_t window_width = 0, window_height = 0;
       wsi::getWindowSize(hWnd, &window_width, &window_height);
+      UINT window_dpi = GetDpiForWindow(hWnd);
+      auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+      UINT system_dpi = GetDpiForSystem();
+      if (previous)
+        SetThreadDpiAwarenessContext(previous);
+      if (window_dpi && system_dpi > window_dpi) {
+        window_width = window_width * system_dpi / window_dpi;
+        window_height = window_height * system_dpi / window_dpi;
+      }
       upscale_ = window_width > desc_.Width && window_height > desc_.Height;
       if (upscale_) {
         output_width_ = window_width;

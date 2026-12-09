@@ -9,7 +9,7 @@
 
 Set environment variable `DXMT_METALFX_SPATIAL_SWAPCHAIN=1` to enable MetalFX spatial upscaler on output swapchain. By default it will double the output resolution. Set `d3d11.metalSpatialUpscaleFactor` to a value between 1.0 and 2.0 to change the scale factor.
 
-Set `DXMT_METALFX_SPATIAL_SWAPCHAIN=auto` to upscale to the size of the window instead. A swapchain whose buffers are already as large as the window is presented without the upscaler. `d3d11.metalSpatialUpscaleFactor` is not read in this mode.
+Set `DXMT_METALFX_SPATIAL_SWAPCHAIN=auto` to upscale to the size of the window instead, in screen pixels also for a DPI-unaware window, whose size the program sees at 96 DPI. A swapchain whose buffers are already as large as the window is presented without the upscaler. `d3d11.metalSpatialUpscaleFactor` is not read in this mode.
 
 With `auto`, set `DXMT_METALFX_MEASURE` to a Windows folder to compare the frame rate with and without the upscaler during play. The swapchain waits at least 60 seconds and until it has seen 20 seconds in a row with a steady frame rate and at least half the render passes per frame of the busiest second so far, which leaves out menus and loading screens. It then counts frames for 5 seconds with the upscaler, twice without and once more with, each after one second to settle. A comparison counts only when both parts of each pair are within 10% and the render passes of the four parts are within 25%, otherwise it waits for play again, up to six times. Without the upscaler the buffer is drawn into the same drawable with the presenter's own scaling. The game's buffers and the drawable keep their size.
 
