@@ -939,7 +939,7 @@ public:
     }
     double with = (measure_fps_[0] + measure_fps_[3]) / 2, without = (measure_fps_[1] + measure_fps_[2]) / 2;
     bool keep = with >= without * measure_keep_;
-    measure_runs_.push_back({with, without, keep});
+    measure_runs_.push_back({with, without, keep, {measure_fps_[0], measure_fps_[1], measure_fps_[2], measure_fps_[3]}});
     size_t agreeing = std::count_if(measure_runs_.begin(), measure_runs_.end(), [keep](auto &run) { return run.keep == keep; });
     if (agreeing < 2)
       return;
@@ -952,9 +952,12 @@ public:
     }
     measure_done_ = true;
     upscaler_off_ = !keep;
+    std::string runs;
+    for (auto &run : measure_runs_)
+      runs += std::format("run {:.1f} {:.1f} {:.1f} {:.1f}\n", run.fps[0], run.fps[1], run.fps[2], run.fps[3]);
     WriteMeasurement(std::format(
-        "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\nruns {}\n", desc_.Width, desc_.Height, output_width_,
-        output_height_, sum_with / agreeing, sum_without / agreeing, measure_runs_.size()
+        "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\nruns {}\n{}", desc_.Width, desc_.Height, output_width_,
+        output_height_, sum_with / agreeing, sum_without / agreeing, measure_runs_.size(), runs
     ));
   }
 
@@ -1278,6 +1281,7 @@ private:
     double with;
     double without;
     bool keep;
+    double fps[4];
   };
   std::string measure_path_;
   double measure_keep_ = 0.97;
