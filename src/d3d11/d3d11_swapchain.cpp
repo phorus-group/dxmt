@@ -892,22 +892,45 @@ public:
     if (TakeRequest(".start") && measure_step_ < 0)
       StartComparison();
     bool front = InFront();
+    int measurement = int(measure_runs_.size()) + measure_failed_ + 1;
+    bool metalfx = upscale_ && !measure_plain_ && !upscaler_off_;
+    int step = -1;
+    bool heavy = false, steady = false, counted = false;
+    measure_current_fps_ = fps;
     if (!front || elapsed > 2.0) {
       measure_paused_ = !front;
       measure_resume_ = true;
       measure_window_second_ = 0;
       measure_window_fps_ = 0;
       measure_window_passes_ = 0;
+      step = front ? -2 : -1;
     } else if (measure_resume_) {
       measure_paused_ = false;
       measure_resume_ = false;
       measure_last_fps_ = fps;
+      step = -2;
     } else if (measure_step_ < 0) {
       WaitForPlay(fps, passes);
+      step = 0;
+      heavy = measure_last_heavy_;
+      steady = measure_last_steady_;
+      counted = heavy && steady;
     } else {
+      step = measure_step_ + 1;
+      counted = measure_window_second_ > 0;
       CompareSecond(fps, passes);
     }
+    WriteSample(fps, passes, metalfx, heavy, steady, counted, measurement, step);
     WriteStatus();
+  }
+
+  void WriteSample(double fps, double passes, bool metalfx, bool heavy, bool steady, bool counted, int measurement, int step) {
+    measure_sample_second_++;
+    if (FILE *file = fopen(MeasurementFile(".samples").c_str(), "a")) {
+      fputs(std::format("{} {:.1f} {:.2f} {} {} {} {} {} {}\n", measure_sample_second_, fps, passes, metalfx ? 1 : 0, heavy ? 1 : 0,
+                        steady ? 1 : 0, counted ? 1 : 0, measurement, step).c_str(), file);
+      fclose(file);
+    }
   }
 
   bool InFront() {
@@ -929,11 +952,11 @@ public:
   void WriteStatus() {
     std::string path = MeasurementFile(".state");
     bool stopped = measure_failed_ >= 6;
-    if (measure_done_ && !stopped) {
+    if (measure_done_ && !stopped && measure_decision_.empty()) {
       DeleteFileA(path.c_str());
       return;
     }
-    const char *phase = stopped ? "stopped" : measure_step_ >= 0 ? "measure" : measure_play_seconds_ < 60 ? "start" : "steady";
+    const char *phase = stopped ? "stopped" : measure_done_ ? "done" : measure_step_ >= 0 ? "measure" : measure_play_seconds_ < 60 ? "start" : "steady";
     size_t kept = std::count_if(measure_runs_.begin(), measure_runs_.end(), [](auto &run) { return run.keep; });
     std::string text = std::format(
         "phase {}\npaused {}\nwait {} 60\nsteady {} 20\nwindow {} 4\nsecond {} 6\nrun {}\nfailed {} 6\nagreed {} 2\n", phase,
@@ -943,6 +966,10 @@ public:
     );
     if (!measure_reason_.empty())
       text += "reason " + measure_reason_ + "\n";
+    text += std::format("keep {:.2f}\nfps {:.1f}\n", measure_keep_, measure_current_fps_);
+    text += measure_history_;
+    if (!measure_decision_.empty())
+      text += measure_decision_;
     std::string temporary = path + ".tmp";
     if (FILE *file = fopen(temporary.c_str(), "w")) {
       fputs(text.c_str(), file);
@@ -957,6 +984,8 @@ public:
     bool heavy = passes >= 1 && passes >= measure_peak_passes_ / 2;
     bool steady = measure_last_fps_ > 0 && std::abs(fps - measure_last_fps_) <= measure_last_fps_ * 0.1;
     measure_last_fps_ = fps;
+    measure_last_heavy_ = heavy;
+    measure_last_steady_ = steady;
     measure_steady_seconds_ = heavy && steady ? measure_steady_seconds_ + 1 : 0;
     if (measure_steady_seconds_ < 20 || measure_play_seconds_ < 60)
       return;
@@ -966,6 +995,7 @@ public:
   void StartComparison() {
     if (!upscale_) {
       WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
+      measure_decision_ = std::format("decision full {}x{}\n", desc_.Width, desc_.Height);
       measure_done_ = true;
       return;
     }
@@ -1008,6 +1038,13 @@ public:
     double high = *std::max_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
     bool steady = close(measure_fps_[0], measure_fps_[3], 0.1) && close(measure_fps_[1], measure_fps_[2], 0.1);
     bool clean = steady && close(low, high, 0.25);
+    int number = int(measure_runs_.size()) + measure_failed_ + 1;
+    std::string numbers = std::format(
+        "{:.1f} {:.1f} {:.1f} {:.1f} {:.2f} {:.2f} {:.2f} {:.2f}", measure_fps_[0], measure_fps_[1], measure_fps_[2], measure_fps_[3],
+        measure_window_passes_all_[0], measure_window_passes_all_[1], measure_window_passes_all_[2], measure_window_passes_all_[3]
+    );
+    if (!clean)
+      measure_history_ += std::format("measurement {} {} {}\n", number, steady ? "scene" : "fps", numbers);
     if (!clean) {
       measure_reason_ = steady ? "scene" : "fps";
       if (++measure_failed_ >= 6)
@@ -1016,6 +1053,7 @@ public:
     }
     double with = (measure_fps_[0] + measure_fps_[3]) / 2, without = (measure_fps_[1] + measure_fps_[2]) / 2;
     bool keep = with >= without * measure_keep_;
+    measure_history_ += std::format("measurement {} kept {} {}\n", number, numbers, keep ? "on" : "off");
     measure_runs_.push_back({with, without, keep, {measure_fps_[0], measure_fps_[1], measure_fps_[2], measure_fps_[3]}});
     size_t agreeing = std::count_if(measure_runs_.begin(), measure_runs_.end(), [keep](auto &run) { return run.keep == keep; });
     if (agreeing < 2)
@@ -1029,6 +1067,7 @@ public:
     }
     measure_done_ = true;
     upscaler_off_ = !keep;
+    measure_decision_ = std::format("decision {} {:.1f} {:.1f}\n", keep ? "on" : "off", sum_with / agreeing, sum_without / agreeing);
     std::string runs;
     for (auto &run : measure_runs_)
       runs += std::format("run {:.1f} {:.1f} {:.1f} {:.1f}\n", run.fps[0], run.fps[1], run.fps[2], run.fps[3]);
@@ -1382,6 +1421,12 @@ private:
   static inline bool measure_resume_ = false;
   static inline double measure_fps_[4] = {};
   static inline std::vector<MeasureRun> measure_runs_;
+  static inline double measure_current_fps_ = 0;
+  static inline bool measure_last_heavy_ = false;
+  static inline bool measure_last_steady_ = false;
+  static inline int measure_sample_second_ = 0;
+  static inline std::string measure_history_;
+  static inline std::string measure_decision_;
   static inline std::mutex measure_mutex_;
   std::atomic<uint32_t> last_render_passes_ = 0;
   static inline std::chrono::steady_clock::time_point measure_second_start_;
