@@ -5,7 +5,7 @@ fixes/changes/improvements via pull requests.
 
 ## Submitting issues
 
-Submit issues [here](https://github.com/tannin-app/dxmt/issues). A bug that also happens with
+Submit issues [here](https://github.com/phorus-group/dxmt/issues). A bug that also happens with
 upstream DXMT belongs in [DXMT's issues](https://github.com/3Shain/dxmt/issues).
 
 * Search for existing issues to avoid reporting duplicates.
@@ -14,7 +14,7 @@ upstream DXMT belongs in [DXMT's issues](https://github.com/3Shain/dxmt/issues).
 
 ## Submitting PRs
 
-Submit PRs [here](https://github.com/tannin-app/dxmt/pulls).
+Submit PRs [here](https://github.com/phorus-group/dxmt/pulls).
 
 * All development is performed in the `main` branch. Base PRs against `main`.
 * A merge of an upstream release is one PR from `merge/<upstream tag>` to `main`. Its commit message
