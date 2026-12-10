@@ -151,7 +151,9 @@ public:
         GetModuleFileNameA(nullptr, module, MAX_PATH);
         std::string exe = module;
         Win32MeasureFiles files;
-        measure_.Start(env::getEnvVar("DXMT_METALFX_MEASURE"), keep.empty() ? 0.97 : std::stod(keep),
+        auto folder = MeasureFolder(env::getEnvVar("DXMT_METALFX_MEASURE"), env::getEnvVar("DXMT_METALFX_MEASURE_APPS"),
+                                    env::getEnvVar("SteamAppId"));
+        measure_.Start(folder, keep.empty() ? 0.97 : std::stod(keep),
                        exe.substr(exe.find_last_of("\\/") + 1), MeasureNow(), files);
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);

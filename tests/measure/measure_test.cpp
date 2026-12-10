@@ -181,6 +181,13 @@ int main() {
     expect(load.Heavy(10.0), "before the first 10 seconds are seen, a burst does not set the level");
   }
 
+  expect(dxmt::MeasureFolder("C:\\tannin\\metalfx\\5", "", "7") == "C:\\tannin\\metalfx\\5",
+         "without a list of games the folder is used as given");
+  expect(dxmt::MeasureFolder("C:\\tannin\\metalfx", "5,7", "7") == "C:\\tannin\\metalfx\\7",
+         "a game on the list is measured in the folder of its Steam app id");
+  expect(dxmt::MeasureFolder("C:\\tannin\\metalfx", "5,7", "70").empty(), "a game missing from the list is not measured");
+  expect(dxmt::MeasureFolder("C:\\tannin\\metalfx", "5,7", "").empty(), "a program without a Steam app id is not measured");
+
   if (failures)
     return 1;
   std::printf("PASS\n");
