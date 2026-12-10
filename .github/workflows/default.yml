@@ -11,26 +11,7 @@ on:
       - main
 
 jobs:
-  engine-release:
-    name: Engine release
-    runs-on: ubuntu-latest
-    outputs:
-      exists: ${{ steps.release.outputs.exists }}
-    steps:
-      - name: Look for a tannin release
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view --repo phorus-group/tannin > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
   default-workflow:
-    needs: [engine-release]
-    if: ${{ needs.engine-release.outputs.exists == 'true' }}
     uses: ./.github/workflows/mac.c.meson.yml
     with:
       runs-on: macos-26
@@ -41,6 +22,7 @@ jobs:
       meson-options: -Dwine_install_path=wine
       llvm-pin: llvmorg-15.0.7
       llvm-arch: x86_64
+      llvm-option: native_llvm_path
       disable-publish: true
       slack-failure-channel: ${{ vars.SLACK_FAILURE_CHANNEL }}
     secrets:

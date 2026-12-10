@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Phorus Group, changes on 2026-12-09 and 2026-12-10
+ * Copyright 2026 Phorus Group, changes on 2026-12-09, 2026-12-10 and 2026-12-11
  */
 #include "d3d11_swapchain.hpp"
 #include "d3d11_measure.hpp"
@@ -154,9 +154,7 @@ public:
         GetModuleFileNameA(nullptr, module, MAX_PATH);
         std::string exe = module;
         Win32MeasureFiles files;
-        auto folder = MeasureFolder(env::getEnvVar("DXMT_METALFX_MEASURE"), env::getEnvVar("DXMT_METALFX_MEASURE_APPS"),
-                                    env::getEnvVar("SteamAppId"));
-        measure_.Start(folder, keep.empty() ? 0.97 : std::stod(keep),
+        measure_.Start(env::getEnvVar("DXMT_METALFX_MEASURE"), keep.empty() ? 0.97 : std::stod(keep),
                        exe.substr(exe.find_last_of("\\/") + 1), MeasureNow(), files);
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);

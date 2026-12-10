@@ -37,23 +37,6 @@ struct MeasureSurface {
   uint32_t output_height = 0;
 };
 
-inline std::string MeasureFolder(const std::string &path, const std::string &apps, const std::string &steam_app) {
-  if (apps.empty())
-    return path;
-  if (steam_app.empty())
-    return std::string();
-  size_t start = 0;
-  while (start <= apps.size()) {
-    size_t end = apps.find(',', start);
-    if (apps.substr(start, end == std::string::npos ? std::string::npos : end - start) == steam_app)
-      return path + "\\" + steam_app;
-    if (end == std::string::npos)
-      break;
-    start = end + 1;
-  }
-  return std::string();
-}
-
 class Measure {
 public:
   bool Active() const { return !path_.empty(); }

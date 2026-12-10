@@ -53,6 +53,11 @@ on:
         type: string
         required: false
         default: "x86_64"
+      llvm-option:
+        description: "Meson option that receives the path of the LLVM build"
+        type: string
+        required: false
+        default: ""
       disable-unit-test:
         description: "Disable unit testing job, which runs meson test in the build of the runner"
         type: boolean
@@ -147,6 +152,7 @@ jobs:
           meson-options: ${{ inputs.meson-options }}
           llvm-pin: ${{ inputs.llvm-pin }}
           llvm-arch: ${{ inputs.llvm-arch }}
+          llvm-option: ${{ inputs.llvm-option }}
           artifact-name: meson-build
 
   unit-test:
