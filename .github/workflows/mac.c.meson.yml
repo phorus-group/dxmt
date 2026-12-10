@@ -1,0 +1,256 @@
+name: Reusable workflow to build and test a Meson project on macOS
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: "Runner label for the build and test jobs"
+        type: string
+        required: false
+        default: "macos-26"
+      working-directory:
+        description: "Directory with meson.build"
+        type: string
+        required: false
+        default: "."
+      xcode:
+        description: "Path of the Xcode to select with xcode-select, such as /Applications/Xcode_26.4.app. Empty keeps the image default"
+        type: string
+        required: false
+        default: ""
+      setup-script:
+        description: "Script of the repository that runs before the build, such as one that downloads a dependency. Empty runs none"
+        type: string
+        required: false
+        default: ""
+      brew-packages:
+        description: "Space-separated Homebrew packages to install before the build"
+        type: string
+        required: false
+        default: ""
+      cross-files:
+        description: "Space-separated cross files. Each gets its own build. Empty makes one build for the runner"
+        type: string
+        required: false
+        default: ""
+      native-file:
+        description: "Meson native file for the build machine"
+        type: string
+        required: false
+        default: ""
+      meson-options:
+        description: "Space-separated options passed to meson setup"
+        type: string
+        required: false
+        default: ""
+      llvm-pin:
+        description: "Tag of llvm-project to build and pass to meson. Empty builds no LLVM"
+        type: string
+        required: false
+        default: ""
+      llvm-arch:
+        description: "Architecture of the LLVM build"
+        type: string
+        required: false
+        default: "x86_64"
+      disable-unit-test:
+        description: "Disable unit testing job, which runs meson test in the build of the runner"
+        type: boolean
+        required: false
+        default: false
+      disable-publish:
+        description: "Disable the publish job, which uploads the build to the release"
+        type: boolean
+        required: false
+        default: false
+      disable-enforce-all-checks:
+        description: "Disable the enforce all checks job, for callers that have their own"
+        type: boolean
+        required: false
+        default: false
+      slack-releases-channel:
+        description: "Slack channel ID for release pipeline notifications. If empty, no notification is sent"
+        type: string
+        required: false
+        default: ""
+      slack-failure-channel:
+        description: "Slack channel ID for pipeline failure notifications"
+        type: string
+        required: false
+        default: ""
+      publish-environment:
+        description: "GitHub Environment for the publish job. If empty, no environment is used"
+        type: string
+        required: false
+        default: ""
+      publish-environment-url:
+        description: "URL shown in the GitHub deployments view for the publish environment"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      slack-bot-token:
+        description: "Slack Bot User OAuth Token (xoxb-...)"
+        required: false
+    outputs:
+      slack-failure-thread-ts:
+        description: "Slack thread timestamp for the failure notification message"
+        value: ${{ jobs.notify-end.outputs.notifications-thread-ts || jobs.notify-start.outputs.notifications-thread-ts }}
+
+jobs:
+  notify-start:
+    name: Notify pipeline started
+    if: ${{ inputs.slack-failure-channel != '' || inputs.slack-releases-channel != '' }}
+    runs-on: ubuntu-latest
+    outputs:
+      notifications-thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.slack-bot-token }}
+          notifications-channel: ${{ inputs.slack-failure-channel }}
+          status: running
+          releases-channel: ${{ inputs.slack-releases-channel }}
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}
+
+  build:
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Select Xcode
+        if: ${{ inputs.xcode != '' }}
+        env:
+          XCODE: ${{ inputs.xcode }}
+        run: sudo xcode-select -s "$XCODE"
+
+      - name: Run the setup script
+        if: ${{ inputs.setup-script != '' }}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP_SCRIPT: ${{ inputs.setup-script }}
+        run: '"./$SETUP_SCRIPT"'
+
+      - name: Build
+        uses: phorus-group/meson-build-action@main
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          brew-packages: ${{ inputs.brew-packages }}
+          cross-files: ${{ inputs.cross-files }}
+          native-file: ${{ inputs.native-file }}
+          meson-options: ${{ inputs.meson-options }}
+          llvm-pin: ${{ inputs.llvm-pin }}
+          llvm-arch: ${{ inputs.llvm-arch }}
+          artifact-name: meson-build
+
+  unit-test:
+    name: Unit tests
+    needs: [build]
+    if: ${{ !inputs.disable-unit-test && inputs.cross-files == '' }}
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Run the setup script
+        if: ${{ inputs.setup-script != '' }}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP_SCRIPT: ${{ inputs.setup-script }}
+        run: '"./$SETUP_SCRIPT"'
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: meson-build
+
+      - name: Unpack build
+        env:
+          BUILD_DIR: ${{ inputs.working-directory }}/build
+        run: mkdir -p "$BUILD_DIR" && tar -xf meson-build.tar -C "$BUILD_DIR"
+
+      - name: Install Meson
+        env:
+          PACKAGES: meson ninja ${{ inputs.brew-packages }}
+        run: |
+          read -r -a packages <<< "$PACKAGES"
+          brew install "${packages[@]}"
+
+      - name: Run meson test
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          status=0
+          meson test -C build/native --no-rebuild --print-errorlogs || status=$?
+          {
+            echo "## Unit tests"
+            echo "| Result | Log |"
+            echo "| --- | --- |"
+            echo "| $([ "$status" -eq 0 ] && echo passed || echo failed) | build/native/meson-logs/testlog.txt |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  publish:
+    name: Publish build
+    needs: [build, unit-test]
+    if: ${{ !failure() && !cancelled() && !inputs.disable-publish && github.event_name == 'release' && github.event.action == 'published' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.publish-environment || null }}
+      url: ${{ inputs.publish-environment-url || null }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: meson-build
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          archive="${GITHUB_REPOSITORY#*/}-${TAG}.tar.xz"
+          xz -T0 -c meson-build.tar > "$archive"
+          gh release upload "$TAG" "$archive" --repo "$GITHUB_REPOSITORY"
+
+  enforce-all-checks:
+    name: Enforce all checks
+    needs: [build, unit-test]
+    if: ${{ !failure() && !cancelled() && !inputs.disable-enforce-all-checks && github.ref_name != github.event.repository.default_branch && github.event_name != 'release' }}
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+    steps:
+      - name: Enforce all checks
+        uses: poseidon/wait-for-status-checks@main
+        with:
+          token: ${{ github.token }}
+          ignore_pattern: ".*Enforce all checks"
+
+  notify-end:
+    name: Notify pipeline finished
+    needs: [build, unit-test, publish, enforce-all-checks]
+    if: ${{ always() && (inputs.slack-failure-channel != '' || inputs.slack-releases-channel != '') }}
+    runs-on: ubuntu-latest
+    outputs:
+      notifications-thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.slack-bot-token }}
+          notifications-channel: ${{ inputs.slack-failure-channel }}
+          status: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          releases-channel: ${{ inputs.slack-releases-channel }}
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}

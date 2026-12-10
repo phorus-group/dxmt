@@ -31,7 +31,7 @@ jobs:
   default-workflow:
     needs: [engine-release]
     if: ${{ needs.engine-release.outputs.exists == 'true' }}
-    uses: phorus-group/workflows/.github/workflows/mac.c.meson.yml@main
+    uses: ./.github/workflows/mac.c.meson.yml
     with:
       runs-on: macos-26
       setup-script: .github/fetch-wine.sh
