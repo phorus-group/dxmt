@@ -38,6 +38,19 @@ int main() {
     after += spike.Heavy(18.0);
   expect(after == 30, "play at 18 render passes after one second of 66.5 is not heavy");
 
+  dxmt::PlayLoad loading;
+  for (int second = 0; second < 14; second++)
+    loading.Heavy(3.0);
+  loading.Heavy(126.3);
+  loading.Heavy(45.6);
+  loading.Heavy(46.2);
+  for (int second = 0; second < 10; second++)
+    loading.Heavy(4.0);
+  int played = 0;
+  for (int second = 0; second < 30; second++)
+    played += loading.Heavy(second % 2 ? 20.5 : 23.0);
+  expect(played == 30, "play at about 22 render passes after a loading screen of 3 seconds is not heavy");
+
   dxmt::PlayLoad steady;
   for (int second = 0; second < 30; second++)
     steady.Heavy(18.0);
