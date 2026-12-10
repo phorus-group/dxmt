@@ -1,4 +1,5 @@
 #include "d3d11_swapchain.hpp"
+#include "d3d11_play_load.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
 #include "d3d11_private.h"
@@ -980,8 +981,7 @@ public:
 
   void WaitForPlay(double fps, double passes) {
     measure_play_seconds_++;
-    measure_peak_passes_ = std::max(measure_peak_passes_, passes);
-    bool heavy = passes >= 1 && passes >= measure_peak_passes_ / 2;
+    bool heavy = measure_load_.Heavy(passes);
     bool steady = measure_last_fps_ > 0 && std::abs(fps - measure_last_fps_) <= measure_last_fps_ * 0.1;
     measure_last_fps_ = fps;
     measure_last_heavy_ = heavy;
@@ -1407,7 +1407,7 @@ private:
   static inline bool upscaler_off_ = false;
   static inline uint32_t measure_frames_ = 0;
   static inline uint64_t measure_passes_ = 0;
-  static inline double measure_peak_passes_ = 0;
+  static inline PlayLoad measure_load_;
   static inline double measure_last_fps_ = 0;
   static inline int measure_steady_seconds_ = 0;
   static inline int measure_window_second_ = 0;
