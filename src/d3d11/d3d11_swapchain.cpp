@@ -24,6 +24,7 @@
 #include "dxmt_info.hpp"
 #include "dxmt_presenter.hpp"
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cfloat>
 #include <format>
@@ -143,12 +144,13 @@ public:
     if constexpr (EnableMetalFX) {
       if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "auto") {
         fit_window_ = true;
+        std::lock_guard lock(measure_mutex_);
         measure_path_ = env::getEnvVar("DXMT_METALFX_MEASURE");
         auto keep = env::getEnvVar("DXMT_METALFX_MEASURE_KEEP");
         if (!keep.empty())
           measure_keep_ = std::stod(keep);
-        measure_start_ = std::chrono::steady_clock::now();
-        measure_second_start_ = measure_start_;
+        if (measure_second_start_ == std::chrono::steady_clock::time_point())
+          measure_second_start_ = std::chrono::steady_clock::now();
         ReadMeasurement();
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
@@ -493,6 +495,7 @@ public:
   ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format,
                 UINT flags) final {
     /* BufferCount ignored */
+    uint32_t old_width = desc_.Width, old_height = desc_.Height;
     if (Width == 0 || Height == 0) {
       wsi::getWindowSize(hWnd, &desc_.Width, &desc_.Height);
     } else {
@@ -513,11 +516,11 @@ public:
       backbuffer_desc_.Height = desc_.Height;
     }
 
-    if (measure_step_ >= 0) {
+    if (measure_step_ >= 0 && (desc_.Width != old_width || desc_.Height != old_height)) {
       measure_step_ = -1;
       measure_steady_seconds_ = 0;
+      measure_plain_ = false;
     }
-    measure_plain_ = false;
     output_width_ = desc_.Width * scale_factor;
     output_height_ = desc_.Height * scale_factor;
     upscale_ = EnableMetalFX && scale_factor > 1.0f;
@@ -868,6 +871,7 @@ public:
 
   void MeasureFrame() {
     using namespace std::chrono;
+    std::lock_guard lock(measure_mutex_);
     if (measure_path_.empty() || measure_done_)
       return;
     auto now = steady_clock::now();
@@ -1345,31 +1349,31 @@ private:
     bool keep;
     double fps[4];
   };
-  std::string measure_path_;
-  double measure_keep_ = 0.97;
-  int measure_step_ = -1;
-  bool measure_plain_ = false;
-  bool measure_done_ = false;
-  bool upscaler_off_ = false;
-  uint32_t measure_frames_ = 0;
-  uint64_t measure_passes_ = 0;
-  double measure_peak_passes_ = 0;
-  double measure_last_fps_ = 0;
-  int measure_steady_seconds_ = 0;
-  int measure_window_second_ = 0;
-  double measure_window_fps_ = 0;
-  double measure_window_passes_ = 0;
-  double measure_window_passes_all_[4] = {};
-  int measure_failed_ = 0;
-  std::string measure_reason_;
-  int measure_play_seconds_ = 0;
-  bool measure_paused_ = false;
-  bool measure_resume_ = false;
-  double measure_fps_[4] = {};
-  std::vector<MeasureRun> measure_runs_;
+  static inline std::string measure_path_;
+  static inline double measure_keep_ = 0.97;
+  static inline int measure_step_ = -1;
+  static inline std::atomic<bool> measure_plain_ = false;
+  static inline bool measure_done_ = false;
+  static inline bool upscaler_off_ = false;
+  static inline uint32_t measure_frames_ = 0;
+  static inline uint64_t measure_passes_ = 0;
+  static inline double measure_peak_passes_ = 0;
+  static inline double measure_last_fps_ = 0;
+  static inline int measure_steady_seconds_ = 0;
+  static inline int measure_window_second_ = 0;
+  static inline double measure_window_fps_ = 0;
+  static inline double measure_window_passes_ = 0;
+  static inline double measure_window_passes_all_[4] = {};
+  static inline int measure_failed_ = 0;
+  static inline std::string measure_reason_;
+  static inline int measure_play_seconds_ = 0;
+  static inline bool measure_paused_ = false;
+  static inline bool measure_resume_ = false;
+  static inline double measure_fps_[4] = {};
+  static inline std::vector<MeasureRun> measure_runs_;
+  static inline std::mutex measure_mutex_;
   std::atomic<uint32_t> last_render_passes_ = 0;
-  std::chrono::steady_clock::time_point measure_start_;
-  std::chrono::steady_clock::time_point measure_second_start_;
+  static inline std::chrono::steady_clock::time_point measure_second_start_;
 };
 
 HRESULT
