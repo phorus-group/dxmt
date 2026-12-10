@@ -17,11 +17,12 @@ public:
     recent_[next_] = passes;
     next_ = (next_ + 1) % 10;
     seen_ = std::min(seen_ + 1, 10);
-    double sorted[10];
-    std::copy(recent_, recent_ + seen_, sorted);
-    std::sort(sorted, sorted + seen_);
-    if (seen_ >= 4)
-      peak_ = std::max(peak_, sorted[seen_ - 4]);
+    if (seen_ == 10) {
+      double sorted[10];
+      std::copy(recent_, recent_ + 10, sorted);
+      std::sort(sorted, sorted + 10);
+      peak_ = std::max(peak_, sorted[6]);
+    }
     return passes >= 1 && passes >= peak_ / 2;
   }
 

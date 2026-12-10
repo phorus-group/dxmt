@@ -1,5 +1,5 @@
 #include "d3d11_swapchain.hpp"
-#include "d3d11_play_load.hpp"
+#include "d3d11_measure.hpp"
 #include "com/com_guid.hpp"
 #include "config/config.hpp"
 #include "d3d11_private.h"
@@ -146,13 +146,13 @@ public:
       if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "auto") {
         fit_window_ = true;
         std::lock_guard lock(measure_mutex_);
-        measure_path_ = env::getEnvVar("DXMT_METALFX_MEASURE");
         auto keep = env::getEnvVar("DXMT_METALFX_MEASURE_KEEP");
-        if (!keep.empty())
-          measure_keep_ = std::stod(keep);
-        if (measure_second_start_ == std::chrono::steady_clock::time_point())
-          measure_second_start_ = std::chrono::steady_clock::now();
-        ReadMeasurement();
+        char module[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, module, MAX_PATH);
+        std::string exe = module;
+        Win32MeasureFiles files;
+        measure_.Start(env::getEnvVar("DXMT_METALFX_MEASURE"), keep.empty() ? 0.97 : std::stod(keep),
+                       exe.substr(exe.find_last_of("\\/") + 1), MeasureNow(), files);
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
       }
@@ -517,10 +517,9 @@ public:
       backbuffer_desc_.Height = desc_.Height;
     }
 
-    if (measure_step_ >= 0 && (desc_.Width != old_width || desc_.Height != old_height)) {
-      measure_step_ = -1;
-      measure_steady_seconds_ = 0;
-      measure_plain_ = false;
+    if (desc_.Width != old_width || desc_.Height != old_height) {
+      std::lock_guard lock(measure_mutex_);
+      measure_.Resized();
     }
     output_width_ = desc_.Width * scale_factor;
     output_height_ = desc_.Height * scale_factor;
@@ -829,7 +828,7 @@ public:
     bool upscaled_present = false;
     if constexpr (EnableMetalFX) {
       MeasureFrame();
-      if (upscale_ && !measure_plain_ && !upscaler_off_) {
+      if (upscale_ && !measure_.Plain() && !measure_.Off()) {
         upscaled_present = true;
         chunk->emitcc([
           this, vsync_duration, backbuffer = backbuffer_->texture(),
@@ -870,248 +869,55 @@ public:
     return hr;
   };
 
-  void MeasureFrame() {
-    using namespace std::chrono;
-    std::lock_guard lock(measure_mutex_);
-    if (measure_path_.empty() || measure_done_)
-      return;
-    auto now = steady_clock::now();
-    measure_frames_++;
-    measure_passes_ += last_render_passes_.load(std::memory_order_relaxed);
-    double elapsed = duration<double>(now - measure_second_start_).count();
-    if (elapsed < 1.0)
-      return;
-    double fps = measure_frames_ / elapsed;
-    double passes = double(measure_passes_) / measure_frames_;
-    measure_frames_ = 0;
-    measure_passes_ = 0;
-    measure_second_start_ = now;
-    if (TakeRequest(".stop")) {
-      StopComparison();
-      return;
-    }
-    if (TakeRequest(".start") && measure_step_ < 0)
-      StartComparison();
-    bool front = InFront();
-    int measurement = int(measure_runs_.size()) + measure_failed_ + 1;
-    bool metalfx = upscale_ && !measure_plain_ && !upscaler_off_;
-    int step = -1;
-    bool heavy = false, steady = false, counted = false;
-    measure_current_fps_ = fps;
-    if (!front || elapsed > 2.0) {
-      measure_paused_ = !front;
-      measure_resume_ = true;
-      measure_window_second_ = 0;
-      measure_window_fps_ = 0;
-      measure_window_passes_ = 0;
-      step = front ? -2 : -1;
-    } else if (measure_resume_) {
-      measure_paused_ = false;
-      measure_resume_ = false;
-      measure_last_fps_ = fps;
-      step = -2;
-    } else if (measure_step_ < 0) {
-      WaitForPlay(fps, passes);
-      step = 0;
-      heavy = measure_last_heavy_;
-      steady = measure_last_steady_;
-      counted = heavy && steady;
-    } else {
-      step = measure_step_ + 1;
-      counted = measure_window_second_ > 0;
-      CompareSecond(fps, passes);
-    }
-    WriteSample(fps, passes, metalfx, heavy, steady, counted, measurement, step);
-    WriteStatus();
+  static double MeasureNow() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 
-  void WriteSample(double fps, double passes, bool metalfx, bool heavy, bool steady, bool counted, int measurement, int step) {
-    measure_sample_second_++;
-    if (FILE *file = fopen(MeasurementFile(".samples").c_str(), "a")) {
-      fputs(std::format("{} {:.1f} {:.2f} {} {} {} {} {} {}\n", measure_sample_second_, fps, passes, metalfx ? 1 : 0, heavy ? 1 : 0,
-                        steady ? 1 : 0, counted ? 1 : 0, measurement, step).c_str(), file);
-      fclose(file);
-    }
-  }
-
-  bool InFront() {
-    HWND front = GetForegroundWindow();
-    DWORD process = 0;
-    if (front)
-      GetWindowThreadProcessId(front, &process);
-    return process == GetCurrentProcessId() && !IsIconic(hWnd);
-  }
-
-  bool TakeRequest(const char *extension) {
-    std::string path = MeasurementFile(extension);
-    if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES)
-      return false;
-    DeleteFileA(path.c_str());
-    return true;
-  }
-
-  void WriteStatus() {
-    std::string path = MeasurementFile(".state");
-    bool stopped = measure_failed_ >= 6;
-    if (measure_done_ && !stopped && measure_decision_.empty()) {
-      DeleteFileA(path.c_str());
-      return;
-    }
-    const char *phase = stopped ? "stopped" : measure_done_ ? "done" : measure_step_ >= 0 ? "measure" : measure_play_seconds_ < 60 ? "start" : "steady";
-    size_t kept = std::count_if(measure_runs_.begin(), measure_runs_.end(), [](auto &run) { return run.keep; });
-    std::string text = std::format(
-        "phase {}\npaused {}\nwait {} 60\nsteady {} 20\nwindow {} 4\nsecond {} 6\nrun {}\nfailed {} 6\nagreed {} 2\n", phase,
-        measure_paused_ ? 1 : 0, std::min(measure_play_seconds_, 60), std::min(measure_steady_seconds_, 20), std::max(measure_step_ + 1, 0),
-        measure_window_second_, measure_runs_.size() + measure_failed_ + (measure_step_ >= 0 ? 1 : 0), measure_failed_,
-        std::max(kept, measure_runs_.size() - kept)
-    );
-    if (!measure_reason_.empty())
-      text += "reason " + measure_reason_ + "\n";
-    text += std::format("keep {:.2f}\nfps {:.1f}\n", measure_keep_, measure_current_fps_);
-    text += measure_history_;
-    if (!measure_decision_.empty())
-      text += measure_decision_;
-    std::string temporary = path + ".tmp";
-    if (FILE *file = fopen(temporary.c_str(), "w")) {
-      fputs(text.c_str(), file);
-      fclose(file);
-      MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
-    }
-  }
-
-  void WaitForPlay(double fps, double passes) {
-    measure_play_seconds_++;
-    bool heavy = measure_load_.Heavy(passes);
-    bool steady = measure_last_fps_ > 0 && std::abs(fps - measure_last_fps_) <= measure_last_fps_ * 0.1;
-    measure_last_fps_ = fps;
-    measure_last_heavy_ = heavy;
-    measure_last_steady_ = steady;
-    measure_steady_seconds_ = heavy && steady ? measure_steady_seconds_ + 1 : 0;
-    if (measure_steady_seconds_ < 20 || measure_play_seconds_ < 60)
-      return;
-    StartComparison();
-  }
-
-  void StartComparison() {
-    if (!upscale_) {
-      WriteMeasurement(std::format("full {}x{}\n", desc_.Width, desc_.Height));
-      measure_decision_ = std::format("decision full {}x{}\n", desc_.Width, desc_.Height);
-      measure_done_ = true;
-      return;
-    }
-    measure_step_ = 0;
-    measure_window_second_ = 0;
-    measure_window_fps_ = 0;
-    measure_window_passes_ = 0;
-    measure_plain_ = false;
-  }
-
-  void StopComparison() {
-    measure_step_ = -1;
-    measure_plain_ = false;
-    measure_done_ = true;
-    DeleteFileA(MeasurementFile(".state").c_str());
-  }
-
-  void CompareSecond(double fps, double passes) {
-    if (measure_window_second_++ > 0) {
-      measure_window_fps_ += fps / 5;
-      measure_window_passes_ += passes / 5;
-    }
-    if (measure_window_second_ <= 5)
-      return;
-    measure_fps_[measure_step_] = measure_window_fps_;
-    measure_window_passes_all_[measure_step_] = measure_window_passes_;
-    measure_window_second_ = 0;
-    measure_window_fps_ = 0;
-    measure_window_passes_ = 0;
-    if (measure_step_ < 3) {
-      measure_step_++;
-      measure_plain_ = measure_step_ == 1 || measure_step_ == 2;
-      return;
-    }
-    measure_step_ = -1;
-    measure_plain_ = false;
-    measure_steady_seconds_ = 0;
-    auto close = [](double a, double b, double within) { return std::abs(a - b) <= std::max(a, b) * within; };
-    double low = *std::min_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
-    double high = *std::max_element(measure_window_passes_all_, measure_window_passes_all_ + 4);
-    bool steady = close(measure_fps_[0], measure_fps_[3], 0.1) && close(measure_fps_[1], measure_fps_[2], 0.1);
-    bool clean = steady && close(low, high, 0.25);
-    int number = int(measure_runs_.size()) + measure_failed_ + 1;
-    std::string numbers = std::format(
-        "{:.1f} {:.1f} {:.1f} {:.1f} {:.2f} {:.2f} {:.2f} {:.2f}", measure_fps_[0], measure_fps_[1], measure_fps_[2], measure_fps_[3],
-        measure_window_passes_all_[0], measure_window_passes_all_[1], measure_window_passes_all_[2], measure_window_passes_all_[3]
-    );
-    if (!clean)
-      measure_history_ += std::format("measurement {} {} {}\n", number, steady ? "scene" : "fps", numbers);
-    if (!clean) {
-      measure_reason_ = steady ? "scene" : "fps";
-      if (++measure_failed_ >= 6)
-        measure_done_ = true;
-      return;
-    }
-    double with = (measure_fps_[0] + measure_fps_[3]) / 2, without = (measure_fps_[1] + measure_fps_[2]) / 2;
-    bool keep = with >= without * measure_keep_;
-    measure_history_ += std::format("measurement {} kept {} {}\n", number, numbers, keep ? "on" : "off");
-    measure_runs_.push_back({with, without, keep, {measure_fps_[0], measure_fps_[1], measure_fps_[2], measure_fps_[3]}});
-    size_t agreeing = std::count_if(measure_runs_.begin(), measure_runs_.end(), [keep](auto &run) { return run.keep == keep; });
-    if (agreeing < 2)
-      return;
-    double sum_with = 0, sum_without = 0;
-    for (auto &run : measure_runs_) {
-      if (run.keep == keep) {
-        sum_with += run.with;
-        sum_without += run.without;
+  class Win32MeasureFiles final : public MeasureFiles {
+  public:
+    void Append(const std::string &path, const std::string &text) override {
+      if (FILE *file = fopen(path.c_str(), "a")) {
+        fputs(text.c_str(), file);
+        fclose(file);
       }
     }
-    measure_done_ = true;
-    upscaler_off_ = !keep;
-    measure_decision_ = std::format("decision {} {:.1f} {:.1f}\n", keep ? "on" : "off", sum_with / agreeing, sum_without / agreeing);
-    std::string runs;
-    for (auto &run : measure_runs_)
-      runs += std::format("run {:.1f} {:.1f} {:.1f} {:.1f}\n", run.fps[0], run.fps[1], run.fps[2], run.fps[3]);
-    WriteMeasurement(std::format(
-        "input {}x{}\noutput {}x{}\non {:.1f}\noff {:.1f}\nruns {}\n{}", desc_.Width, desc_.Height, output_width_,
-        output_height_, sum_with / agreeing, sum_without / agreeing, measure_runs_.size(), runs
-    ));
-  }
+    void Write(const std::string &path, const std::string &text) override {
+      std::string temporary = path + ".tmp";
+      if (FILE *file = fopen(temporary.c_str(), "w")) {
+        fputs(text.c_str(), file);
+        fclose(file);
+        MoveFileExA(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+      }
+    }
+    std::string Read(const std::string &path) override {
+      std::string text;
+      if (FILE *file = fopen(path.c_str(), "r")) {
+        char buffer[512];
+        size_t count;
+        while ((count = fread(buffer, 1, sizeof(buffer), file)) > 0)
+          text.append(buffer, count);
+        fclose(file);
+      }
+      return text;
+    }
+    bool Exists(const std::string &path) override { return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+    void Remove(const std::string &path) override { DeleteFileA(path.c_str()); }
+  };
 
-  std::string MeasurementFile(const char *extension = ".txt") {
-    char module[MAX_PATH] = {};
-    GetModuleFileNameA(nullptr, module, MAX_PATH);
-    std::string exe = module;
-    exe = exe.substr(exe.find_last_of("\\/") + 1);
-    return measure_path_ + "\\" + exe + extension;
-  }
-
-  void ReadMeasurement() {
-    if (measure_path_.empty())
+  void MeasureFrame() {
+    std::lock_guard lock(measure_mutex_);
+    if (!measure_.Active())
       return;
-    FILE *file = fopen(MeasurementFile().c_str(), "r");
-    if (!file)
-      return;
-    char line[128];
-    double with = -1, without = -1;
-    while (fgets(line, sizeof(line), file)) {
-      sscanf(line, "on %lf", &with);
-      sscanf(line, "off %lf", &without);
-      if (strncmp(line, "full", 4) == 0)
-        measure_done_ = true;
-    }
-    fclose(file);
-    if (with >= 0 && without >= 0) {
-      measure_done_ = true;
-      upscaler_off_ = with < without * measure_keep_;
-    }
-  }
-
-  void WriteMeasurement(const std::string &text) {
-    std::string path = MeasurementFile();
-    if (FILE *file = fopen(path.c_str(), "w")) {
-      fputs(text.c_str(), file);
-      fclose(file);
-    }
+    auto in_front = [this] {
+      HWND front = GetForegroundWindow();
+      DWORD process = 0;
+      if (front)
+        GetWindowThreadProcessId(front, &process);
+      return process == GetCurrentProcessId() && !IsIconic(hWnd);
+    };
+    Win32MeasureFiles files;
+    measure_.Frame(MeasureNow(), last_render_passes_.load(std::memory_order_relaxed), in_front,
+                   {upscale_, desc_.Width, desc_.Height, output_width_, output_height_}, files);
   }
 
   void UpdateStatistics(const FrameStatisticsContainer& statistics, uint64_t frame_id) {
@@ -1393,43 +1199,9 @@ private:
   bool upscale_ = false;
   uint32_t output_width_ = 0;
   uint32_t output_height_ = 0;
-  struct MeasureRun {
-    double with;
-    double without;
-    bool keep;
-    double fps[4];
-  };
-  static inline std::string measure_path_;
-  static inline double measure_keep_ = 0.97;
-  static inline int measure_step_ = -1;
-  static inline std::atomic<bool> measure_plain_ = false;
-  static inline bool measure_done_ = false;
-  static inline bool upscaler_off_ = false;
-  static inline uint32_t measure_frames_ = 0;
-  static inline uint64_t measure_passes_ = 0;
-  static inline PlayLoad measure_load_;
-  static inline double measure_last_fps_ = 0;
-  static inline int measure_steady_seconds_ = 0;
-  static inline int measure_window_second_ = 0;
-  static inline double measure_window_fps_ = 0;
-  static inline double measure_window_passes_ = 0;
-  static inline double measure_window_passes_all_[4] = {};
-  static inline int measure_failed_ = 0;
-  static inline std::string measure_reason_;
-  static inline int measure_play_seconds_ = 0;
-  static inline bool measure_paused_ = false;
-  static inline bool measure_resume_ = false;
-  static inline double measure_fps_[4] = {};
-  static inline std::vector<MeasureRun> measure_runs_;
-  static inline double measure_current_fps_ = 0;
-  static inline bool measure_last_heavy_ = false;
-  static inline bool measure_last_steady_ = false;
-  static inline int measure_sample_second_ = 0;
-  static inline std::string measure_history_;
-  static inline std::string measure_decision_;
+  static inline Measure measure_;
   static inline std::mutex measure_mutex_;
   std::atomic<uint32_t> last_render_passes_ = 0;
-  static inline std::chrono::steady_clock::time_point measure_second_start_;
 };
 
 HRESULT
