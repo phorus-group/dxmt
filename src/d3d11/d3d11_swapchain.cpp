@@ -885,7 +885,11 @@ public:
     measure_frames_ = 0;
     measure_passes_ = 0;
     measure_second_start_ = now;
-    if (TakeStartRequest() && measure_step_ < 0)
+    if (TakeRequest(".stop")) {
+      StopComparison();
+      return;
+    }
+    if (TakeRequest(".start") && measure_step_ < 0)
       StartComparison();
     bool front = InFront();
     if (!front || elapsed > 2.0) {
@@ -914,8 +918,8 @@ public:
     return process == GetCurrentProcessId() && !IsIconic(hWnd);
   }
 
-  bool TakeStartRequest() {
-    std::string path = MeasurementFile(".start");
+  bool TakeRequest(const char *extension) {
+    std::string path = MeasurementFile(extension);
     if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES)
       return false;
     DeleteFileA(path.c_str());
@@ -970,6 +974,13 @@ public:
     measure_window_fps_ = 0;
     measure_window_passes_ = 0;
     measure_plain_ = false;
+  }
+
+  void StopComparison() {
+    measure_step_ = -1;
+    measure_plain_ = false;
+    measure_done_ = true;
+    DeleteFileA(MeasurementFile(".state").c_str());
   }
 
   void CompareSecond(double fps, double passes) {
