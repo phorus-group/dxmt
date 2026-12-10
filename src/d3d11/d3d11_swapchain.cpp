@@ -1,3 +1,6 @@
+/*
+ * Copyright 2026 Phorus Group, changes on 2026-12-09 and 2026-12-10
+ */
 #include "d3d11_swapchain.hpp"
 #include "d3d11_measure.hpp"
 #include "com/com_guid.hpp"
