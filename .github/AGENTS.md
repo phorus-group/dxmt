@@ -15,4 +15,4 @@ Every conversation that touches code in this repository must read every file und
 
 - [conventions/01-branches-and-merges.md](conventions/01-branches-and-merges.md)
 - [conventions/02-lgpl-notices.md](conventions/02-lgpl-notices.md)
-- [conventions/03-direct3d-12-routes.md](conventions/03-direct3d-12-routes.md)
+- [conventions/03-direct3d-12.md](conventions/03-direct3d-12.md)
