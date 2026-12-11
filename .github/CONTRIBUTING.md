@@ -49,16 +49,19 @@ A release is named by DXMT's newest upstream tag in the history of `main` and th
 such as `0.81-rc.0-2026.12.1-<short sha>`. "Draft Release" in the Actions tab makes the draft, and
 publishing it runs "Release Build". That workflow builds DXMT for x86_64 on an Intel runner with
 `.github/scripts/build-macos.sh`, against the
-[wine-macos-toolchain](https://github.com/phorus-group/wine-macos-toolchain) release file and the
-[Wine](https://github.com/phorus-group/wine) release file that `.github/build-inputs.json` names by
-URL and SHA-256. It uploads `dxmt-<tag>-x86_64.tar.xz` and `SHA256SUMS`. The file has DXMT's install
+[wine-macos-toolchain](https://github.com/phorus-group/wine-macos-toolchain) release manifest
+`toolchain-x86_64.json` and the [Wine](https://github.com/phorus-group/wine) release file that
+`.github/build-inputs.json` names by URL and SHA-256. `.github/scripts/fetch-input.sh` downloads each
+toolchain piece the manifest lists and unpacks them into one folder. It uploads `dxmt-<tag>-x86_64.tar.xz` and `SHA256SUMS`. The file has DXMT's install
 tree in `dxmt`, the licence files in `src`, and in `release.json` the version, the commit, and the
 version and commit of the Wine release.
 
-Run by hand with a tag, and with a branch in `ref` for a draft whose tag does not exist yet,
-"Release Build" builds only when the release does not have the file yet.
+Run by hand with a tag, "Release Build" builds a draft from the commit the draft targets and a
+published release from its tag, and builds only when the release does not have the file yet.
 
-The same build on a Mac, with the two release files unpacked into `toolchain` and `wine`:
+The same build on a Mac, with the toolchain pieces and the Wine release file unpacked into `toolchain`
+and `wine`, as `.github/scripts/fetch-input.sh toolchain toolchain` and
+`.github/scripts/fetch-input.sh wine wine` do:
 
 ```bash
 toolchain/install.sh
