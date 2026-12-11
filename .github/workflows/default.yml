@@ -5,36 +5,110 @@ on:
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/workflows/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
+      - "LICENSE"
     types: [opened, edited, synchronize]
   push:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/workflows/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
+      - "LICENSE"
 
 jobs:
-  default-workflow:
-    uses: ./.github/workflows/mac.c.meson.yml
-    with:
-      runs-on: macos-26
-      setup-script: .github/fetch-wine.sh
-      brew-packages: mingw-w64
-      cross-files: build-win64.txt build-win32.txt
-      native-file: .github/native-x86_64.txt
-      meson-options: -Dwine_install_path=wine
-      llvm-pin: llvmorg-15.0.7
-      llvm-arch: x86_64
-      llvm-option: native_llvm_path
-      disable-publish: true
-      slack-failure-channel: "C0AMP6VM0EB"
-    secrets:
-      slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+  notify-start:
+    name: default-workflow / Notify pipeline started
+    runs-on: ubuntu-latest
+    outputs:
+      notifications-thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          notifications-channel: "C0AMP6VM0EB"
+          status: running
+          releases-channel: ""
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}
+
+  build:
+    name: default-workflow / build
+    runs-on: macos-26
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Run the setup script
+        working-directory: "."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETUP_SCRIPT: .github/fetch-wine.sh
+        run: '"./$SETUP_SCRIPT"'
+
+      - name: Build
+        uses: phorus-group/meson-build-action@main
+        with:
+          working-directory: "."
+          brew-packages: mingw-w64
+          cross-files: build-win64.txt build-win32.txt
+          native-file: .github/native-x86_64.txt
+          meson-options: -Dwine_install_path=wine
+          llvm-pin: llvmorg-15.0.7
+          llvm-arch: x86_64
+          llvm-option: native_llvm_path
+          artifact-name: meson-build
+
+  enforce-all-checks:
+    name: default-workflow / Enforce all checks
+    needs: [build]
+    if: ${{ !failure() && !cancelled() && github.ref_name != github.event.repository.default_branch && github.event_name != 'release' }}
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+    steps:
+      - name: Enforce all checks
+        uses: poseidon/wait-for-status-checks@main
+        with:
+          token: ${{ github.token }}
+          ignore_pattern: ".*Enforce all checks"
+
+  notify-end:
+    name: default-workflow / Notify pipeline finished
+    needs: [build, enforce-all-checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    outputs:
+      notifications-thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          notifications-channel: "C0AMP6VM0EB"
+          status: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          releases-channel: ""
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}
 
   ci-assistant:
-    needs: [default-workflow]
+    needs: [notify-start, build, enforce-all-checks, notify-end]
     if: ${{ failure() }}
     uses: phorus-group/workflows/.github/workflows/ci-assistant.yml@main
     with:
       slack-failure-channel: "C0AMP6VM0EB"
-      slack-thread-ts: ${{ needs.default-workflow.outputs.slack-failure-thread-ts }}
+      slack-thread-ts: ${{ needs.notify-end.outputs.notifications-thread-ts || needs.notify-start.outputs.notifications-thread-ts }}
       admin-users: ${{ vars.CI_ASSISTANT_ADMIN_USERS }}
       banned-users: ${{ vars.CI_ASSISTANT_BANNED_USERS }}
       github-app-id: "3210197"
