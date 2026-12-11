@@ -47,11 +47,24 @@ On Apple silicon the native file makes the unix library `winemetal.so` an x86_64
 
 A release is named by DXMT's newest upstream tag in the history of `main` and the CalVer of the day,
 such as `0.81-rc.0-2026.12.1-<short sha>`. "Draft Release" in the Actions tab makes the draft, and
-publishing it runs "Release Build". That workflow builds DXMT for x86_64 from the tag on an Intel
-runner with the `engine-build` scripts of [phorus-group/tannin](https://github.com/phorus-group/tannin),
-LLVM 15 from its build tools release and the Wine release that its `pins.json` names, and uploads
-`dxmt-<tag>-x86_64.tar.xz` and `SHA256SUMS`. The file has DXMT's install tree in `dxmt`, the licence
-files in `src`, and the commit and the Wine commit in `release.json`.
+publishing it runs "Release Build". That workflow builds DXMT for x86_64 on an Intel runner with
+`.github/scripts/build-macos.sh`, against the
+[wine-macos-toolchain](https://github.com/phorus-group/wine-macos-toolchain) release file and the
+[Wine](https://github.com/phorus-group/wine) release file that `.github/build-inputs.json` names by
+URL and SHA-256. It uploads `dxmt-<tag>-x86_64.tar.xz` and `SHA256SUMS`. The file has DXMT's install
+tree in `dxmt`, the licence files in `src`, and in `release.json` the version, the commit, and the
+version and commit of the Wine release.
+
+Run by hand with a tag, and with a branch in `ref` for a draft whose tag does not exist yet,
+"Release Build" builds only when the release does not have the file yet.
+
+The same build on a Mac, with the two release files unpacked into `toolchain` and `wine`:
+
+```bash
+toolchain/install.sh
+TOOLCHAIN=$PWD/toolchain WINE=$PWD/wine/stage DESTDIR=$PWD/install .github/scripts/build-macos.sh
+.github/scripts/pack-release.sh <version> install wine/release.json <output folder>
+```
 
 ## Contacting maintainers
 

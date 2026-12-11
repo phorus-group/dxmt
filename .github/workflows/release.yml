@@ -9,16 +9,11 @@ on:
         description: "Tag of the release to build for"
         type: string
         required: true
-      fork-ref:
-        description: "Branch or commit of this repository to build, for a draft release whose tag does not exist yet. Empty builds the tag"
+      ref:
+        description: "Branch or commit to build, for a draft release whose tag does not exist yet. Empty builds the tag"
         type: string
         required: false
         default: ""
-      engine-build-ref:
-        description: "Branch or commit of phorus-group/tannin whose engine-build scripts make the build"
-        type: string
-        required: false
-        default: "main"
 
 jobs:
   notify-start:
@@ -57,41 +52,43 @@ jobs:
           fi
           echo "present=$present" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout the fork
+      - uses: actions/checkout@v4
         if: ${{ steps.existing.outputs.present != 'true' }}
-        uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.fork-ref || env.TAG }}
-          path: dxmt
+          ref: ${{ inputs.ref || env.TAG }}
           submodules: true
-
-      - name: Checkout the engine build scripts
-        if: ${{ steps.existing.outputs.present != 'true' }}
-        uses: actions/checkout@v4
-        with:
-          repository: phorus-group/tannin
-          ref: ${{ inputs.engine-build-ref || 'main' }}
-          path: tannin
 
       - name: Install the Metal toolchain
         if: ${{ steps.existing.outputs.present != 'true' }}
         run: xcodebuild -downloadComponent MetalToolchain
 
-      - name: Build DXMT
+      - name: Download the toolchain and Wine
         if: ${{ steps.existing.outputs.present != 'true' }}
         env:
-          ARCH: x86_64
-          FROM_SOURCE: dxmt
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          DXMT_SOURCE="$GITHUB_WORKSPACE/dxmt" DXMT_COMMIT="$(git -C dxmt rev-parse HEAD)" RELEASE_VERSION="$TAG" \
-            make -C tannin/engine-build deps dxmt-release
-          echo "Built \`dxmt-$TAG-x86_64.tar.xz\` from $(git -C dxmt rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          .github/scripts/fetch-input.sh toolchain "$RUNNER_TEMP/toolchain"
+          "$RUNNER_TEMP/toolchain/install.sh"
+          .github/scripts/fetch-input.sh wine "$RUNNER_TEMP/wine"
+
+      - name: Build and pack DXMT
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        env:
+          TOOLCHAIN: ${{ runner.temp }}/toolchain
+          WINE: ${{ runner.temp }}/wine/stage
+          DESTDIR: ${{ runner.temp }}/dxmt
+          BUILD_DIR: ${{ runner.temp }}/build
+        run: |
+          .github/scripts/build-macos.sh
+          mkdir -p dist
+          .github/scripts/pack-release.sh "$TAG" "$DESTDIR" "$RUNNER_TEMP/wine/release.json" dist
+          echo "Built \`dxmt-$TAG-x86_64.tar.xz\` from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: ${{ steps.existing.outputs.present != 'true' }}
         with:
           name: dxmt-x86_64
-          path: tannin/engine-build/build/dist/dxmt-*.tar.xz
+          path: dist/dxmt-*.tar.xz
           compression-level: 0
 
       - name: Mark the build
