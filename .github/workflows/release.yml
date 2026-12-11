@@ -1,0 +1,160 @@
+name: "Release Build"
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to build for"
+        type: string
+        required: true
+      fork-ref:
+        description: "Branch or commit of this repository to build, for a draft release whose tag does not exist yet. Empty builds the tag"
+        type: string
+        required: false
+        default: ""
+      engine-build-ref:
+        description: "Branch or commit of phorus-group/tannin whose engine-build scripts make the build"
+        type: string
+        required: false
+        default: "main"
+
+jobs:
+  notify-start:
+    name: Notify pipeline started
+    runs-on: ubuntu-latest
+    outputs:
+      thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          notifications-channel: "C0AMP6VM0EB"
+          status: running
+          releases-channel: "C0AM8AEGJG7"
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}
+
+  build:
+    name: Build x86_64
+    runs-on: macos-26-intel
+    outputs:
+      built-x86_64: ${{ steps.built.outputs.built-x86_64 }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Check for the release file
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: x86_64
+        run: |
+          present=false
+          if grep -qx "dxmt-$TAG-$ARCH.tar.xz" < <(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'); then
+            present=true
+          fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the fork
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.fork-ref || env.TAG }}
+          path: dxmt
+          submodules: true
+
+      - name: Checkout the engine build scripts
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          repository: phorus-group/tannin
+          ref: ${{ inputs.engine-build-ref || 'main' }}
+          path: tannin
+
+      - name: Install the Metal toolchain
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build DXMT
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        env:
+          ARCH: x86_64
+          FROM_SOURCE: dxmt
+        run: |
+          DXMT_SOURCE="$GITHUB_WORKSPACE/dxmt" DXMT_COMMIT="$(git -C dxmt rev-parse HEAD)" RELEASE_VERSION="$TAG" \
+            make -C tannin/engine-build deps dxmt-release
+          echo "Built \`dxmt-$TAG-x86_64.tar.xz\` from $(git -C dxmt rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        with:
+          name: dxmt-x86_64
+          path: tannin/engine-build/build/dist/dxmt-*.tar.xz
+          compression-level: 0
+
+      - name: Mark the build
+        id: built
+        if: ${{ steps.existing.outputs.present != 'true' }}
+        env:
+          ARCH: x86_64
+        run: echo "built-$ARCH=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Upload to the release
+    needs: [build]
+    if: ${{ needs.build.outputs.built-x86_64 == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+
+      - name: Upload the files and their SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ runner.temp }}/release
+        run: |
+          cd "$RELEASE"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'dxmt-*.tar.xz' --skip-existing || true
+          sha256sum -- dxmt-*.tar.xz > SHA256SUMS
+          gh release upload "$TAG" dxmt-*.tar.xz SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+
+  notify-end:
+    name: Notify pipeline finished
+    needs: [build, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    outputs:
+      thread-ts: ${{ steps.slack.outputs.notifications-thread-ts }}
+    steps:
+      - uses: phorus-group/slack-pipeline-notify-action@main
+        id: slack
+        with:
+          slack-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          notifications-channel: "C0AMP6VM0EB"
+          status: ${{ contains(needs.*.result, 'failure') && 'failure' || 'success' }}
+          releases-channel: "C0AM8AEGJG7"
+          release: ${{ github.event_name == 'release' }}
+          release-url: ${{ github.event.release.html_url }}
+
+  ci-assistant:
+    needs: [build, publish, notify-start, notify-end]
+    if: ${{ failure() }}
+    uses: phorus-group/workflows/.github/workflows/ci-assistant.yml@main
+    with:
+      slack-failure-channel: "C0AMP6VM0EB"
+      slack-thread-ts: ${{ needs.notify-end.outputs.thread-ts || needs.notify-start.outputs.thread-ts }}
+      admin-users: ${{ vars.CI_ASSISTANT_ADMIN_USERS }}
+      banned-users: ${{ vars.CI_ASSISTANT_BANNED_USERS }}
+      github-app-id: "3210197"
+    secrets:
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+      github-app-private-key: ${{ secrets.CI_ASSISTANT_PRIVATE_KEY }}
