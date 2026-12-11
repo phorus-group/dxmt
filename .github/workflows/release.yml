@@ -6,14 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag of the release to build for"
+        description: "Tag of the release to build for. A draft builds its target commit"
         type: string
         required: true
-      ref:
-        description: "Branch or commit to build, for a draft release whose tag does not exist yet. Empty builds the tag"
-        type: string
-        required: false
-        default: ""
 
 jobs:
   notify-start:
@@ -46,16 +41,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARCH: x86_64
         run: |
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets)"
           present=false
-          if grep -qx "dxmt-$TAG-$ARCH.tar.xz" < <(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'); then
+          if grep -qx "dxmt-$TAG-$ARCH.tar.xz" < <(jq -r '.assets[].name' <<< "$release"); then
             present=true
           fi
+          ref="$TAG"
+          if [ "$(jq -r .isDraft <<< "$release")" = true ]; then
+            ref="$(jq -r .targetCommitish <<< "$release")"
+          fi
           echo "present=$present" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         if: ${{ steps.existing.outputs.present != 'true' }}
         with:
-          ref: ${{ inputs.ref || env.TAG }}
+          ref: ${{ steps.existing.outputs.ref }}
           submodules: true
 
       - name: Install the Metal toolchain

@@ -1,13 +1,13 @@
 #!/bin/bash
 # Builds DXMT for x86_64 macOS against a Wine install tree and installs it into $DESTDIR.
-#   TOOLCHAIN  an unpacked release file of phorus-group/wine-macos-toolchain whose install.sh ran
+#   TOOLCHAIN  the unpacked pieces of a phorus-group/wine-macos-toolchain release, whose install.sh ran
 #   WINE       a Wine install tree, the stage/ folder of a phorus-group/wine release file
 #   DXMT_SRC   the DXMT source with its submodules, by default the checkout this script is in
 #   BUILD_DIR  the build tree, by default build/dxmt under the current folder
 #   DESTDIR    the install tree
 set -euo pipefail
 
-TOOLCHAIN="${TOOLCHAIN:?TOOLCHAIN is the unpacked toolchain release file}"
+TOOLCHAIN="${TOOLCHAIN:?TOOLCHAIN is the unpacked toolchain release}"
 WINE="${WINE:?WINE is the Wine install tree}"
 DXMT_SRC="${DXMT_SRC:-$(cd "$(dirname "$0")/../.." && pwd)}"
 BUILD_DIR="${BUILD_DIR:-$PWD/build/dxmt}"
