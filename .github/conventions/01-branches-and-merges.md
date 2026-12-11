@@ -14,3 +14,5 @@
 - A merge is done when the build passes and a Direct3D 11 program draws through it in Wine on a
   Mac.
 - Commits copied from another repository keep their author, author date and message.
+- A release is made with "Draft Release" from `main` and published by a person. Its name is the
+  upstream version of the source followed by the CalVer, and "Release Build" uploads its files.
