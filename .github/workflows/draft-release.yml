@@ -1,0 +1,40 @@
+name: "Draft Release"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  upstream-version:
+    name: Upstream DXMT version
+    runs-on: ubuntu-latest
+    outputs:
+      prefix: ${{ steps.version.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Read the DXMT version
+        id: version
+        run: |
+          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2> /dev/null || true)"
+          version="${tag#v}"
+          if ! grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?(-rc\.[0-9]+)?$' <<< "$version"; then
+            echo "::error::The newest upstream tag in the history is '$tag', which is not a DXMT release tag"
+            exit 1
+          fi
+          echo "prefix=$version-" >> "$GITHUB_OUTPUT"
+
+  draft-release:
+    needs: [upstream-version]
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: phorus-group/workflows/.github/workflows/draft-release.yml@main
+    with:
+      versioning: calver
+      version-prefix: ${{ needs.upstream-version.outputs.prefix }}
+      slack-releases-channel: "C0AM8AEGJG7"
+    secrets:
+      slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}

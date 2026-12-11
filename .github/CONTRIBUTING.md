@@ -43,6 +43,16 @@ meson compile -C build32
 
 On Apple silicon the native file makes the unix library `winemetal.so` an x86_64 file.
 
+## Releases
+
+A release is named by DXMT's newest upstream tag in the history of `main` and the CalVer of the day,
+such as `0.81-rc.0-2026.12.1-<short sha>`. "Draft Release" in the Actions tab makes the draft, and
+publishing it runs "Release Build". That workflow builds DXMT for x86_64 from the tag on an Intel
+runner with the `engine-build` scripts of [phorus-group/tannin](https://github.com/phorus-group/tannin),
+LLVM 15 from its build tools release and the Wine release that its `pins.json` names, and uploads
+`dxmt-<tag>-x86_64.tar.xz` and `SHA256SUMS`. The file has DXMT's install tree in `dxmt`, the licence
+files in `src`, and the commit and the Wine commit in `release.json`.
+
 ## Contacting maintainers
 
 * If something cannot be done, is not convenient, or does not work: submit an [issue](#submitting-issues).
