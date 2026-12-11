@@ -9,8 +9,8 @@ Submit issues [here](https://github.com/phorus-group/dxmt/issues). A bug that al
 upstream DXMT belongs in [DXMT's issues](https://github.com/3Shain/dxmt/issues).
 
 * Search for existing issues to avoid reporting duplicates.
-* Test it against the most recent Tannin engine. It might have been already fixed.
-* Include the log Tannin saves, with the engine version it names.
+* Test it against the most recent commit of `main`. It might have been already fixed.
+* Include the Wine log of the program and the commit of this fork it ran with.
 
 ## Submitting PRs
 
@@ -20,24 +20,24 @@ Submit PRs [here](https://github.com/phorus-group/dxmt/pulls).
 * A merge of an upstream release is one PR from `merge/<upstream tag>` to `main`. Its commit message
   lists each conflict and how it was fixed.
 * Each changed file keeps DXMT's LGPL notice and gets a dated notice of the change.
-* A fix that is not glue for the Tannin product is also sent to DXMT as a pull request, and stays in
-  `main` whatever the reply.
+* A fix that upstream DXMT can use is also sent to DXMT as a pull request, and stays in `main`
+  whatever the reply.
 * Follow the conventions in [conventions/](conventions/), read in full as [AGENTS.md](AGENTS.md)
   says.
 
 ## Building
 
-The x86_64 engine, from DXMT's `docs/DEVELOPMENT.md` and `.github/workflows/ci.yml`. LLVM 15.0.7
-is built for x86_64 first, and the Wine of the engine gives the headers, `winebuild` and the import
-libraries:
+The x86_64 build, from DXMT's `docs/DEVELOPMENT.md` and `.github/workflows/ci.yml`. LLVM 15.0.7
+is built for x86_64 first, and a Wine build gives the headers, `winebuild` and the import libraries.
+`.github/fetch-wine.sh` downloads the one that `ci.yml` uses into `wine`:
 
 ```bash
 brew install meson ninja cmake mingw-w64
 meson setup --cross-file build-win64.txt --native-file .github/native-x86_64.txt \
-  -Dnative_llvm_path=<llvm 15 for x86_64> -Dwine_install_path=<engine> build64 --buildtype release
+  -Dnative_llvm_path=<llvm 15 for x86_64> -Dwine_install_path=wine build64 --buildtype release
 meson compile -C build64
 meson setup --cross-file build-win32.txt --native-file .github/native-x86_64.txt \
-  -Dwine_install_path=<engine> build32 --buildtype release
+  -Dwine_install_path=wine build32 --buildtype release
 meson compile -C build32
 ```
 

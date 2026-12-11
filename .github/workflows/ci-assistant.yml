@@ -16,7 +16,7 @@ jobs:
     uses: phorus-group/workflows/.github/workflows/ci-assistant.yml@main
     with:
       cleanup: ${{ github.event_name == 'schedule' }}
-      slack-failure-channel: ${{ vars.SLACK_FAILURE_CHANNEL }}
+      slack-failure-channel: "C0AMP6VM0EB"
       admin-users: ${{ vars.CI_ASSISTANT_ADMIN_USERS }}
       banned-users: ${{ vars.CI_ASSISTANT_BANNED_USERS }}
       github-app-id: "3210197"
