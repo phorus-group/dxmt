@@ -28,18 +28,27 @@ jobs:
           release-url: ${{ github.event.release.html_url }}
 
   build:
-    name: Build x86_64
-    runs-on: macos-26-intel
+    name: Build ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runs-on: macos-26-intel
+          - arch: arm64
+            runs-on: xcode-27
+    runs-on: ${{ matrix.runs-on }}
     outputs:
       built-x86_64: ${{ steps.built.outputs.built-x86_64 }}
+      built-arm64: ${{ steps.built.outputs.built-arm64 }}
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      ARCH: ${{ matrix.arch }}
     steps:
       - name: Check for the release file
         id: existing
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCH: x86_64
         run: |
           release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets)"
           present=false
@@ -83,26 +92,24 @@ jobs:
           .github/scripts/build-macos.sh
           mkdir -p dist
           .github/scripts/pack-release.sh "$TAG" "$DESTDIR" "$RUNNER_TEMP/wine/release.json" dist
-          echo "Built \`dxmt-$TAG-x86_64.tar.xz\` from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Built \`dxmt-$TAG-$ARCH.tar.xz\` from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: ${{ steps.existing.outputs.present != 'true' }}
         with:
-          name: dxmt-x86_64
+          name: dxmt-${{ matrix.arch }}
           path: dist/dxmt-*.tar.xz
           compression-level: 0
 
       - name: Mark the build
         id: built
         if: ${{ steps.existing.outputs.present != 'true' }}
-        env:
-          ARCH: x86_64
         run: echo "built-$ARCH=true" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Upload to the release
     needs: [build]
-    if: ${{ needs.build.outputs.built-x86_64 == 'true' }}
+    if: ${{ needs.build.outputs.built-x86_64 == 'true' || needs.build.outputs.built-arm64 == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
