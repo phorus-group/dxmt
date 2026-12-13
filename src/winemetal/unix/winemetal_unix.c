@@ -401,15 +401,15 @@ _MTLDevice_newComputePipelineState(void *obj) {
 static NTSTATUS
 _MTLCommandBuffer_blitCommandEncoder(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle blitCommandEncoder] retain];
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _MTLCommandBuffer_computeCommandEncoder(void *obj) {
   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle
-      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle
+      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial] retain];
   return STATUS_SUCCESS;
 }
 
@@ -466,7 +466,7 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
     descriptor.tileHeight = info->tile_height;
   }
 
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor] retain];
 
   [descriptor release];
   return STATUS_SUCCESS;
@@ -476,6 +476,7 @@ static NTSTATUS
 _MTLCommandEncoder_endEncoding(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   [(id<MTLCommandEncoder>)params->handle endEncoding];
+  [(id<MTLCommandEncoder>)params->handle release];
   return STATUS_SUCCESS;
 }
 
@@ -2882,7 +2883,7 @@ _MTLCommandBuffer_blitCommandEncoderWithSampleBuffers(void *obj) {
     desc.endOfEncoderSampleIndex = attachments[i].end_of_encoder_sample_index;
   }
 
-  params->ret = (obj_handle_t)[cmdbuf blitCommandEncoderWithDescriptor:blit_desc];
+  params->ret = (obj_handle_t)[[cmdbuf blitCommandEncoderWithDescriptor:blit_desc] retain];
 
   [blit_desc release];
   return STATUS_SUCCESS;
