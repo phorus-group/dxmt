@@ -88,6 +88,9 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
     uint32_t GSPassThrough;
   };
   uint32_t Primitive;
+  uint32_t PassThrough;
+  uint32_t FlatRegisters;
+  uint32_t ProvokingLast;
 };
 
 struct MTL_POST_TESSELLATOR_REFLECTION {
@@ -97,6 +100,7 @@ struct MTL_POST_TESSELLATOR_REFLECTION {
 struct MTL_PIXEL_SHADER_REFLECTION {
   uint32_t ValidRenderTargets;
   uint32_t HasCoverageOutput;
+  uint32_t InterpolatedRegisters;
 };
 
 struct MTL_SHADER_REFLECTION {
@@ -291,6 +295,8 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA {
     uint32_t DataEncoded;
   };
   bool RasterizationDisabled;
+  bool ProvokingLast;
+  enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 
 struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA {

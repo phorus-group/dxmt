@@ -1217,9 +1217,11 @@ initialize(
     case microsoft::D3D10_SB_PIXEL_SHADER:
       pRefl->PixelShader.ValidRenderTargets = shader->pso_valid_output_reg_mask;
       pRefl->PixelShader.HasCoverageOutput = shader->ps_has_coverage_output;
+      pRefl->PixelShader.InterpolatedRegisters = ~0u;
       break;
     case microsoft::D3D10_SB_GEOMETRY_SHADER:
       pRefl->GeometryShader.GSPassThrough = ~0u;
+      pRefl->GeometryShader.PassThrough = false;
       pRefl->GeometryShader.Primitive = shader->gs_input_primitive;
       break;
     case microsoft::D3D11_SB_HULL_SHADER: {

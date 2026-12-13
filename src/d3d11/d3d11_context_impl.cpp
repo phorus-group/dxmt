@@ -621,7 +621,9 @@ struct DXMT_DISPATCH_ARGUMENTS {
 template <typename ContextInternalState>
 class MTLD3D11ContextExt;
 
-enum class DrawCallStatus { Invalid, Ordinary, Tessellation, Geometry };
+enum class DrawCallStatus { Invalid, Ordinary, Tessellation, Geometry, ProvokingLast };
+
+enum class GeometryShaderMode { None, Emulated, PassThrough, ProvokingLast };
 
 template <typename ContextInternalState> class MTLD3D11DeviceContextImplBase : public MTLD3D11DeviceContextBase {
   template<typename ContextInternalState_>
@@ -1307,6 +1309,9 @@ public:
     if (status == DrawCallStatus::Geometry) {
       return GeometryDraw(VertexCount, 1, StartVertexLocation, 0);
     }
+    if (status == DrawCallStatus::ProvokingLast) {
+      return ProvokingLastDraw<false>(VertexCount, 1, 0, StartVertexLocation, 0);
+    }
     if (status == DrawCallStatus::Tessellation) {
       return TessellationDraw(ControlPointCount, VertexCount, 1, StartVertexLocation, 0);
     }
@@ -1339,6 +1344,9 @@ public:
       return;
     if (status == DrawCallStatus::Geometry) {
       return GeometryDrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation, 1, 0);
+    }
+    if (status == DrawCallStatus::ProvokingLast) {
+      return ProvokingLastDraw<true>(IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
     }
     if (status == DrawCallStatus::Tessellation) {
       return TessellationDrawIndexed(ControlPointCount, IndexCount, StartIndexLocation, BaseVertexLocation, 1, 0);
@@ -1383,6 +1391,11 @@ public:
     if (status == DrawCallStatus::Geometry) {
       return GeometryDraw(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
     }
+    if (status == DrawCallStatus::ProvokingLast) {
+      return ProvokingLastDraw<false>(
+          VertexCountPerInstance, InstanceCount, 0, StartVertexLocation, StartInstanceLocation
+      );
+    }
     if (status == DrawCallStatus::Tessellation) {
       return TessellationDraw(
           ControlPointCount, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation
@@ -1422,6 +1435,11 @@ public:
     if (status == DrawCallStatus::Geometry) {
       return GeometryDrawIndexed(
           IndexCountPerInstance, StartIndexLocation, BaseVertexLocation, InstanceCount, StartInstanceLocation
+      );
+    }
+    if (status == DrawCallStatus::ProvokingLast) {
+      return ProvokingLastDraw<true>(
+          IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation
       );
     }
     if (status == DrawCallStatus::Tessellation) {
@@ -1536,6 +1554,33 @@ public:
     });
   }
 
+  template <bool IndexedDraw>
+  void
+  ProvokingLastDraw(UINT Count, UINT InstanceCount, UINT StartIndexLocation, INT FirstVertex, UINT StartInstanceLocation) {
+    UINT64 IndexBufferOffset =
+        state_.InputAssembler.IndexBufferOffset +
+        UINT64(StartIndexLocation) * (state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2);
+    EmitOP([=](ArgumentEncodingContext &enc) {
+      enc.bumpVisibilityResultOffset();
+      obj_handle_t index_buffer = 0;
+      uint64_t index_buffer_offset = 0;
+      if constexpr (IndexedDraw) {
+        auto [buffer, index_sub_offset] = enc.currentIndexBuffer();
+        index_buffer = buffer;
+        index_buffer_offset = IndexBufferOffset + index_sub_offset;
+      }
+      enc.resolveRenderPassBarrier();
+      auto &cmd = enc.encodeRenderCommand<wmtcmd_render_dxmt_provoking_last_draw>();
+      cmd.type = WMTRenderCommandDXMTProvokingLastDraw;
+      cmd.index_buffer = index_buffer;
+      cmd.index_buffer_offset = index_buffer_offset;
+      cmd.vertex_count = Count - Count % 3;
+      cmd.first_vertex = FirstVertex;
+      cmd.instance_count = InstanceCount;
+      cmd.base_instance = StartInstanceLocation;
+    });
+  }
+
   void
   GeometryDraw(
       UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation,
@@ -1616,7 +1661,7 @@ public:
     uint32_t ControlPointCount;
     if(!to_metal_primitive_type(state_.InputAssembler.Topology, Primitive, ControlPointCount))
       return;
-    DrawCallStatus status = PreDraw<true>();
+    DrawCallStatus status = PreDraw<true, true>();
     if (status == DrawCallStatus::Invalid)
       return;
     if (status == DrawCallStatus::Geometry) {
@@ -1658,7 +1703,7 @@ public:
     uint32_t ControlPointCount;
     if(!to_metal_primitive_type(state_.InputAssembler.Topology, Primitive, ControlPointCount))
       return;
-    DrawCallStatus status = PreDraw<false>();
+    DrawCallStatus status = PreDraw<false, true>();
     if (status == DrawCallStatus::Invalid)
       return;
     if (status == DrawCallStatus::Geometry) {
@@ -4617,8 +4662,35 @@ public:
   };
 
   template <bool IndexedDraw>
+  SM50_INDEX_BUFFER_FORMAT
+  CurrentIndexBufferFormat() {
+    if constexpr (IndexedDraw)
+      return state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? SM50_INDEX_BUFFER_FORMAT_UINT32
+                                                                             : SM50_INDEX_BUFFER_FORMAT_UINT16;
+    return SM50_INDEX_BUFFER_FORMAT_NONE;
+  }
+
+  GeometryShaderMode
+  CurrentGeometryShaderMode(bool indirect) {
+    auto GS = GetManagedShader<PipelineStage::Geometry>();
+    if (!GS)
+      return GeometryShaderMode::None;
+    auto &reflection = GS->reflection().GeometryShader;
+    if (!reflection.PassThrough)
+      return GeometryShaderMode::Emulated;
+    auto PS = GetManagedShader<PipelineStage::Pixel>();
+    if (PS && (PS->reflection().PixelShader.InterpolatedRegisters & reflection.FlatRegisters))
+      return GeometryShaderMode::Emulated;
+    if (!reflection.ProvokingLast)
+      return GeometryShaderMode::PassThrough;
+    if (indirect || state_.InputAssembler.Topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
+      return GeometryShaderMode::Emulated;
+    return GeometryShaderMode::ProvokingLast;
+  }
+
+  template <bool IndexedDraw>
   void
-  InitializeGraphicsPipelineDesc(MTL_GRAPHICS_PIPELINE_DESC &Desc) {
+  InitializeGraphicsPipelineDesc(MTL_GRAPHICS_PIPELINE_DESC &Desc, GeometryShaderMode GSMode) {
     // TODO: reduce branching
     auto PS = GetManagedShader<PipelineStage::Pixel>();
     auto GS = GetManagedShader<PipelineStage::Geometry>();
@@ -4661,19 +4733,15 @@ public:
     if (!Desc.RasterizationEnabled)
       Desc.PixelShader = nullptr; // Even rasterization is disabled, Metal still checks if VS-PS signatures match.
     Desc.SampleMask = state_.OutputMerger.SampleMask;
-    Desc.GSPassthrough = GS ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
-    if (unlikely(Desc.GSPassthrough == ~0u && Desc.GeometryShader != nullptr)) {
+    Desc.GSPassthrough =
+        GS && GSMode != GeometryShaderMode::Emulated ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
+    Desc.GSProvokingLast = GSMode == GeometryShaderMode::ProvokingLast;
+    if (unlikely(GSMode == GeometryShaderMode::Emulated)) {
       Desc.GSStripTopology = is_strip_topology(state_.InputAssembler.Topology);
     } else {
       Desc.GSStripTopology = false;
     }
-    if constexpr (IndexedDraw) {
-      Desc.IndexBufferFormat = state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT
-                                   ? SM50_INDEX_BUFFER_FORMAT_UINT32
-                                   : SM50_INDEX_BUFFER_FORMAT_UINT16;
-    } else {
-      Desc.IndexBufferFormat = SM50_INDEX_BUFFER_FORMAT_NONE;
-    }
+    Desc.IndexBufferFormat = CurrentIndexBufferFormat<IndexedDraw>();
     Desc.SampleCount = state_.OutputMerger.SampleCount;
   }
 
@@ -4704,7 +4772,7 @@ public:
       return DrawCallStatus::Invalid;
     }
     auto GS = GetManagedShader<PipelineStage::Geometry>();
-    if (GS && GS->reflection().GeometryShader.GSPassThrough == ~0u) {
+    if (GS && (!GS->reflection().GeometryShader.PassThrough || GS->reflection().GeometryShader.ProvokingLast)) {
       EmitST([](ArgumentEncodingContext &enc) {
         enc.setCompatibilityFlag(FeatureCompatibility::UnsupportedGeometryTessellationDraw);
       });
@@ -4718,7 +4786,7 @@ public:
     MTLCompiledTessellationMeshPipeline *pipeline;
 
     MTL_GRAPHICS_PIPELINE_DESC pipelineDesc;
-    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc);
+    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc, GeometryShaderMode::PassThrough);
 
     if (FAILED(device->CreateTessellationMeshPipeline(&pipelineDesc, &pipeline))) {
       return DrawCallStatus::Invalid;
@@ -4770,7 +4838,7 @@ public:
     MTLCompiledGeometryPipeline *pipeline;
 
     MTL_GRAPHICS_PIPELINE_DESC pipelineDesc;
-    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc);
+    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc, GeometryShaderMode::Emulated);
     device->CreateGeometryPipeline(&pipelineDesc, &pipeline);
     EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
       auto render_encoder = enc.currentRenderEncoder();
@@ -4805,20 +4873,26 @@ public:
   Assume we have all things needed to build PSO
   If the current encoder is not a render encoder, switch to it.
   */
-  template <bool IndexedDraw>
+  template <bool IndexedDraw, bool IndirectDraw>
   DrawCallStatus
   FinalizeCurrentRenderPipeline() {
     if (state_.ShaderStages[PipelineStage::Hull].Shader) {
       return FinalizeTessellationRenderPipeline<IndexedDraw>();
     }
-    if (cmdbuf_state == CommandBufferState::RenderPipelineReady)
-      return DrawCallStatus::Ordinary;
-    auto GS = GetManagedShader<PipelineStage::Geometry>();
-    if (GS) {
-      if (GS->reflection().GeometryShader.GSPassThrough == ~0u) {
-        return FinalizeGeometryRenderPipeline<IndexedDraw>();
-      }
+    auto gs_mode = CurrentGeometryShaderMode(IndirectDraw);
+    if (gs_mode == GeometryShaderMode::Emulated || gs_mode == GeometryShaderMode::ProvokingLast) {
+      auto index_format = CurrentIndexBufferFormat<IndexedDraw>();
+      if (gs_mode != pipeline_gs_mode_ || index_format != pipeline_index_format_)
+        InvalidateRenderPipeline();
+      pipeline_index_format_ = index_format;
     }
+    pipeline_gs_mode_ = gs_mode;
+    if (gs_mode == GeometryShaderMode::Emulated)
+      return FinalizeGeometryRenderPipeline<IndexedDraw>();
+    auto status =
+        gs_mode == GeometryShaderMode::ProvokingLast ? DrawCallStatus::ProvokingLast : DrawCallStatus::Ordinary;
+    if (cmdbuf_state == CommandBufferState::RenderPipelineReady)
+      return status;
 
     if (!SwitchToRenderEncoder()) {
       return DrawCallStatus::Invalid;
@@ -4827,7 +4901,7 @@ public:
     MTLCompiledGraphicsPipeline *pipeline;
 
     MTL_GRAPHICS_PIPELINE_DESC pipelineDesc;
-    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc);
+    InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc, gs_mode);
 
     device->CreateGraphicsPipeline(&pipelineDesc, &pipeline);
     EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
@@ -4851,10 +4925,10 @@ public:
       previous_render_pipeline_state = CommandBufferState::RenderPipelineReady;
     }
 
-    return DrawCallStatus::Ordinary;
+    return status;
   }
 
-  template <bool IndexedDraw>
+  template <bool IndexedDraw, bool IndirectDraw = false>
   DrawCallStatus
   PreDraw() {
     DrawCallStatus status;
@@ -4862,7 +4936,7 @@ public:
       if (!state_.InputAssembler.IndexBuffer)
         return DrawCallStatus::Invalid;
     }
-    if (status = FinalizeCurrentRenderPipeline<IndexedDraw>(); status == DrawCallStatus::Invalid) {
+    if (status = FinalizeCurrentRenderPipeline<IndexedDraw, IndirectDraw>(); status == DrawCallStatus::Invalid) {
       return status;
     }
     UpdateVertexBuffer();
@@ -5128,6 +5202,8 @@ protected:
   MTLD3D11Device *device;
   CommandBufferState cmdbuf_state = CommandBufferState::Idle;
   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
+  GeometryShaderMode pipeline_gs_mode_ = GeometryShaderMode::None;
+  SM50_INDEX_BUFFER_FORMAT pipeline_index_format_ = SM50_INDEX_BUFFER_FORMAT_NONE;
   ContextInternalState &ctx_state;
   ContextInternalState::device_mutex_t &mutex;
 

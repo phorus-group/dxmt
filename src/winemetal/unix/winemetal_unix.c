@@ -1031,6 +1031,22 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
                         baseInstance:body->base_instance];
       break;
     }
+    case WMTRenderCommandDXMTProvokingLastDraw: {
+      struct wmtcmd_render_dxmt_provoking_last_draw *body = (struct wmtcmd_render_dxmt_provoking_last_draw *)next;
+      if (body->index_buffer)
+        [encoder setVertexBuffer:(id<MTLBuffer>)body->index_buffer
+                          offset:body->index_buffer_offset
+                         atIndex:SM50_BINDING_INDEX_INDEX_BUFFER];
+      [encoder setVertexBytes:&body->first_vertex
+                       length:sizeof(body->first_vertex)
+                      atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                  vertexStart:0
+                  vertexCount:body->vertex_count
+                instanceCount:body->instance_count
+                 baseInstance:body->base_instance];
+      break;
+    }
     case WMTRenderCommandDrawIndirect: {
       struct wmtcmd_render_draw_indirect *body = (struct wmtcmd_render_draw_indirect *)next;
       [encoder drawPrimitives:(MTLPrimitiveType)body->primitive_type
@@ -1935,6 +1951,8 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
     uint32_t DataEncoded;
   };
   bool RasterizationDisabled;
+  bool ProvokingLast;
+  enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 
 struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA32 {
@@ -2031,6 +2049,8 @@ sm50_compilation_argument32_convert(
       data->type = src->type;
       data->Data = src->Data;
       data->RasterizationDisabled = src->RasterizationDisabled;
+      data->ProvokingLast = src->ProvokingLast;
+      data->index_buffer_format = src->index_buffer_format;
       break;
     }
     case SM50_SHADER_PSO_GEOMETRY_SHADER: {

@@ -639,6 +639,35 @@ llvm::Error convert_dxbc_vertex_shader(
   uint32_t base_instance_idx =
     func_signature.DefineInput(air::InputBaseInstance{});
 
+  bool provoking_last = gs_passthrough && gs_passthrough->ProvokingLast;
+  uint32_t base_vertex_buffer_idx = ~0u, index_buffer_idx = ~0u;
+  if (provoking_last) {
+    base_vertex_buffer_idx = func_signature.DefineInput(air::ArgumentBindingBuffer{
+        .buffer_size = {},
+        .location_index = SM50_BINDING_INDEX_DRAW_ARGUMENTS,
+        .array_size = 0,
+        .memory_access = air::MemoryAccess::read,
+        .address_space = air::AddressSpace::constant,
+        .type = air::MSLUint{},
+        .arg_name = "first_vertex",
+        .raster_order_group = {}
+    });
+    if (gs_passthrough->index_buffer_format != SM50_INDEX_BUFFER_FORMAT_NONE) {
+      index_buffer_idx = func_signature.DefineInput(air::ArgumentBindingBuffer{
+          .buffer_size = {},
+          .location_index = SM50_BINDING_INDEX_INDEX_BUFFER,
+          .array_size = 0,
+          .memory_access = air::MemoryAccess::read,
+          .address_space = air::AddressSpace::device,
+          .type = gs_passthrough->index_buffer_format == SM50_INDEX_BUFFER_FORMAT_UINT16
+                      ? air::MSLRepresentableType(air::MSLUshort{})
+                      : air::MSLRepresentableType(air::MSLUint{}),
+          .arg_name = "indices",
+          .raster_order_group = {}
+      });
+    }
+  }
+
   uint32_t clip_distance_out_idx = ~0u;
   if (pShaderInternal->clip_distance_scalars.size()) {
     clip_distance_out_idx = func_signature.DefineOutput(
@@ -685,9 +714,27 @@ llvm::Error convert_dxbc_vertex_shader(
   resource_map.base_vertex_id = function->getArg(base_vertex_idx);
   resource_map.instance_id_with_base = function->getArg(instance_idx);
   resource_map.base_instance_id = function->getArg(base_instance_idx);
-  resource_map.vertex_id = builder.CreateSub(
-    resource_map.vertex_id_with_base, resource_map.base_vertex_id
-  );
+  if (provoking_last) {
+    auto vertex = resource_map.vertex_id_with_base;
+    auto is_first = builder.CreateICmpEQ(builder.CreateURem(vertex, builder.getInt32(3)), builder.getInt32(0));
+    auto corner = builder.CreateSelect(
+        is_first, builder.CreateAdd(vertex, builder.getInt32(2)), builder.CreateSub(vertex, builder.getInt32(1))
+    );
+    if (index_buffer_idx != ~0u) {
+      auto index_buffer = function->getArg(index_buffer_idx);
+      auto index_type = index_buffer->getType()->getNonOpaquePointerElementType();
+      corner = builder.CreateZExt(
+          builder.CreateLoad(index_type, builder.CreateGEP(index_type, index_buffer, {corner})), types._int
+      );
+    }
+    resource_map.vertex_id = corner;
+    resource_map.base_vertex_id = builder.CreateLoad(types._int, function->getArg(base_vertex_buffer_idx));
+    resource_map.vertex_id_with_base = builder.CreateAdd(corner, resource_map.base_vertex_id);
+  } else {
+    resource_map.vertex_id = builder.CreateSub(
+      resource_map.vertex_id_with_base, resource_map.base_vertex_id
+    );
+  }
   resource_map.instance_id = builder.CreateSub(
     resource_map.instance_id_with_base, resource_map.base_instance_id
   );
@@ -845,25 +892,119 @@ llvm::Error convertDXBC(
 };
 } // namespace dxmt::dxbc
 
-bool CheckGSBBIsPassThrough(dxmt::dxbc::BasicBlock *bb) {
+struct GSPassThroughVertex {
+  uint8_t source[32][4];
+};
+
+bool
+CollectGSPassThrough(
+    dxmt::dxbc::BasicBlock *bb, GSPassThroughVertex &current, std::vector<GSPassThroughVertex> &emitted, bool &cut
+) {
   using namespace dxmt::dxbc;
   if (bb->instructions.any(patterns{
-        [](InstNop &) { return false; }, [](InstMov &mov) { return false; },
-        [](InstEmit &) { return false; }, [](InstCut &) { return false; },
-        [](auto &) { return true; }
+          [](const InstNop &) { return false; },
+          [&](const InstMov &mov) {
+            auto dst = std::get_if<DstOperandOutput>(&mov.dst);
+            auto src = std::get_if<SrcOperandInputICP>(&mov.src);
+            if (cut || !dst || !src || dst->regid >= 32 || mov._.saturate || src->_.abs || src->_.neg)
+              return true;
+            auto vertex = std::get_if<uint32_t>(&src->cpid);
+            auto reg = std::get_if<uint32_t>(&src->regid);
+            if (!vertex || !reg || *vertex > 2 || *reg != dst->regid)
+              return true;
+            uint8_t swizzle[4] = {src->_.swizzle.x, src->_.swizzle.y, src->_.swizzle.z, src->_.swizzle.w};
+            for (uint8_t i = 0; i < 4; i++) {
+              if (!(dst->_.mask & (1 << i)))
+                continue;
+              if (swizzle[i] != i)
+                return true;
+              current.source[dst->regid][i] = *vertex;
+            }
+            return false;
+          },
+          [&](const InstEmit &) {
+            emitted.push_back(current);
+            return cut || emitted.size() > 3;
+          },
+          [&](const InstCut &) {
+            cut = true;
+            return false;
+          },
+          [](const auto &) { return true; }
       }))
     return false;
 
   return std::visit(
-    patterns{
-      [](dxmt::dxbc::BasicBlockReturn) { return true; },
-      [](dxmt::dxbc::BasicBlockUnconditionalBranch uncond) {
-        return CheckGSBBIsPassThrough(uncond.target);
+      patterns{
+          [](BasicBlockReturn) { return true; },
+          [&](BasicBlockUnconditionalBranch uncond) { return CollectGSPassThrough(uncond.target, current, emitted, cut); },
+          [](auto) { return false; }
       },
-      [](auto) { return false; }
-    },
-    bb->target
+      bb->target
   );
+}
+
+bool
+CheckGSBBIsPassThrough(
+    dxmt::dxbc::BasicBlock *bb, microsoft::D3D10_SB_PRIMITIVE primitive, microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY topology,
+    MTL_GEOMETRY_SHADER_REFLECTION &reflection
+) {
+  using namespace microsoft;
+  reflection.FlatRegisters = 0;
+  reflection.ProvokingLast = 0;
+  size_t vertices;
+  switch (primitive) {
+  case D3D10_SB_PRIMITIVE_POINT:
+    if (topology != D3D10_SB_PRIMITIVE_TOPOLOGY_POINTLIST)
+      return false;
+    vertices = 1;
+    break;
+  case D3D10_SB_PRIMITIVE_LINE:
+    if (topology != D3D10_SB_PRIMITIVE_TOPOLOGY_LINESTRIP)
+      return false;
+    vertices = 2;
+    break;
+  case D3D10_SB_PRIMITIVE_TRIANGLE:
+    if (topology != D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)
+      return false;
+    vertices = 3;
+    break;
+  default:
+    return false;
+  }
+
+  GSPassThroughVertex none;
+  memset(&none, 255, sizeof(none));
+  std::vector<GSPassThroughVertex> emitted;
+  auto current = none;
+  bool cut = false;
+  if (!CollectGSPassThrough(bb, current, emitted, cut) || emitted.size() != vertices)
+    return false;
+
+  bool from_first = false, from_last = false;
+  for (uint32_t reg = 0; reg < 32; reg++) {
+    for (uint32_t component = 0; component < 4; component++) {
+      bool own = true, first = true, last = true, written = false;
+      for (size_t vertex = 0; vertex < vertices; vertex++) {
+        auto source = emitted[vertex].source[reg][component];
+        written |= source != 255;
+        own &= source == vertex;
+        first &= source == 0;
+        last &= source == vertices - 1;
+      }
+      if (!written || own)
+        continue;
+      if (!first && !last)
+        return false;
+      from_first |= first;
+      from_last |= last;
+      reflection.FlatRegisters |= 1u << reg;
+    }
+  }
+  if (from_last && (from_first || primitive != D3D10_SB_PRIMITIVE_TRIANGLE))
+    return false;
+  reflection.ProvokingLast = from_last;
+  return true;
 }
 
 bool CheckGSSignatureIsPassThrough(
@@ -1241,17 +1382,23 @@ AIRCONV_API int SM50Initialize(
       pRefl->PostTessellator = {.MaxPotentialTessFactor = max_potential_tess_factor};
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_GEOMETRY_SHADER) {
-      if (binding_cbuffer_mask || binding_sampler_mask || binding_uav_mask || binding_srv_hi_mask ||
-          binding_srv_lo_mask ||
-          !(CheckGSBBIsPassThrough(sm50_shader->entry()) &&
-            CheckGSSignatureIsPassThrough(inputParser, outputParser, pRefl->GeometryShader.Data))) {
-        pRefl->GeometryShader.GSPassThrough = ~0u;
-      }
+      auto &gs = pRefl->GeometryShader;
+      gs.PassThrough = !binding_cbuffer_mask && !binding_sampler_mask && !binding_uav_mask && !binding_srv_hi_mask &&
+                       !binding_srv_lo_mask &&
+                       CheckGSBBIsPassThrough(
+                           sm50_shader->entry(), sm50_shader->gs_input_primitive, sm50_shader->gs_output_topology, gs
+                       ) &&
+                       CheckGSSignatureIsPassThrough(inputParser, outputParser, gs.Data) &&
+                       !(gs.ProvokingLast &&
+                         (gs.Data.RenderTargetArrayIndexReg != 255 || gs.Data.ViewportArrayIndexReg != 255));
+      if (!gs.PassThrough)
+        gs.GSPassThrough = ~0u;
       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER) {
       pRefl->PixelShader.ValidRenderTargets = sm50_shader->pso_valid_output_reg_mask;
       pRefl->PixelShader.HasCoverageOutput = sm50_shader->ps_has_coverage_output;
+      pRefl->PixelShader.InterpolatedRegisters = sm50_shader->ps_interpolated_input_mask;
     }
     pRefl->NumOutputElement = sm50_shader->max_output_register;
     pRefl->ArgumentTableQwords = binding_table.Size();

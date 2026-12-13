@@ -91,10 +91,14 @@ struct ShaderVariantVertex {
   ManagedInputLayout input_layout_handle;
   uint32_t gs_passthrough;
   bool rasterization_disabled;
+  bool provoking_last;
+  SM50_INDEX_BUFFER_FORMAT index_buffer_format;
   bool operator==(const this_type &rhs) const {
     return input_layout_handle == rhs.input_layout_handle &&
            gs_passthrough == rhs.gs_passthrough &&
-           rasterization_disabled == rhs.rasterization_disabled;
+           rasterization_disabled == rhs.rasterization_disabled &&
+           provoking_last == rhs.provoking_last &&
+           index_buffer_format == rhs.index_buffer_format;
   }
 };
 

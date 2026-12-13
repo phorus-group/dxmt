@@ -700,7 +700,7 @@ ArgumentEncodingContext::startBlitPass() {
 
 static bool
 isDraw(uint16_t type) {
-  return (type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
+  return (type == WMTRenderCommandDXMTProvokingLastDraw) || (type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
          (type >= WMTRenderCommandDXMTGeometryDraw && type <= WMTRenderCommandDXMTGeometryDrawIndexedIndirect) ||
          (type >= WMTRenderCommandDXMTTessellationMeshDraw && type <= WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect);
 }

@@ -124,6 +124,10 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(getGlobalShaderFlag());
   h.update(variant.gs_passthrough);
   h.update(variant.rasterization_disabled);
+  if (variant.provoking_last) {
+    h.update(variant.provoking_last);
+    h.update(variant.index_buffer_format);
+  }
   if (variant.input_layout_handle)
     h.update(variant.input_layout_handle->sha1());
   auto variant_digest = h.final();
@@ -135,6 +139,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data_gs_passthrough.type = SM50_SHADER_GS_PASS_THROUGH;
     data_gs_passthrough.DataEncoded = variant.gs_passthrough;
     data_gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
+    data_gs_passthrough.ProvokingLast = variant.provoking_last;
+    data_gs_passthrough.index_buffer_format = variant.index_buffer_format;
     data_gs_passthrough.next = common;
     if (variant.input_layout_handle) {
       data_gs_passthrough.next = &data_ia_layout;
@@ -289,6 +295,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     gs_passthrough.type = SM50_SHADER_GS_PASS_THROUGH;
     gs_passthrough.DataEncoded = variant.gs_passthrough;
     gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
+    gs_passthrough.ProvokingLast = false;
+    gs_passthrough.index_buffer_format = SM50_INDEX_BUFFER_FORMAT_NONE;
     gs_passthrough.next = &pso_tess;
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
     pso_tess.next = common;
