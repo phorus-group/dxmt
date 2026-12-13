@@ -206,6 +206,15 @@ CommandQueue::WaitForFinishThread() {
       }
     }
 
+    if (count_gpu_time_.load(std::memory_order_relaxed)) {
+      uint64_t begin = chunk.attached_cmdbuf.gpuStartTime(), end = chunk.attached_cmdbuf.gpuEndTime();
+      begin = std::max(begin, last_gpu_end_);
+      if (end > begin) {
+        gpu_time_.fetch_add(end - begin, std::memory_order_relaxed);
+        last_gpu_end_ = end;
+      }
+    }
+
     if (chunk.signal_frame_latency_fence_ != ~0ull)
       frame_latency_fence_.signal(chunk.signal_frame_latency_fence_);
 

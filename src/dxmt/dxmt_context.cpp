@@ -698,6 +698,35 @@ ArgumentEncodingContext::startBlitPass() {
   return encoder_info;
 }
 
+static bool
+isDraw(uint16_t type) {
+  return (type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
+         (type >= WMTRenderCommandDXMTGeometryDraw && type <= WMTRenderCommandDXMTGeometryDrawIndexedIndirect) ||
+         (type >= WMTRenderCommandDXMTTessellationMeshDraw && type <= WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect);
+}
+
+void
+ArgumentEncodingContext::countSceneDraws(RenderEncoderData *encoder) {
+  uint32_t width = 0, height = 0, draws = 0;
+  auto &sizes = currentFrameStatistics().scene_sizes;
+  auto add = [&] {
+    if (draws && width > height && width <= height * 4 && width >= 320)
+      sizes.add(width, height, draws);
+    draws = 0;
+  };
+  for (auto cmd = (wmtcmd_base *)&encoder->cmd_head; cmd; cmd = (wmtcmd_base *)cmd->next.get()) {
+    if (cmd->type == WMTRenderCommandSetViewports) {
+      add();
+      auto viewport = (WMTViewport *)((wmtcmd_render_setviewports *)cmd)->viewports.get();
+      width = uint32_t(viewport->width);
+      height = uint32_t(viewport->height);
+    } else if (isDraw(cmd->type)) {
+      draws++;
+    }
+  }
+  add();
+}
+
 void
 ArgumentEncodingContext::endPass() {
   assert(encoder_current);
@@ -708,6 +737,8 @@ ArgumentEncodingContext::endPass() {
     if (encoder_current->type == EncoderType::Render) {
       vro_state_.endEncoder();
       auto render_encoder = static_cast<RenderEncoderData *>(encoder_current);
+      if (queue_.CountsScenes() && render_encoder->depth.attachment)
+        countSceneDraws(render_encoder);
 
       if (render_encoder->depth.attachment && !(render_encoder->dsv_readonly_flags & 1))
         access<PipelineStage::Pixel>(

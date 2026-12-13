@@ -29,33 +29,44 @@ static const std::string samples = folder + "\\game.exe.samples";
 static const std::string state = folder + "\\game.exe.state";
 static const std::string result = folder + "\\game.exe.txt";
 static const std::string start = folder + "\\game.exe.start";
+static const std::string heavier = folder + "\\game.exe.heavier";
 
 struct Game {
   dxmt::Measure measure;
   MemoryFiles files;
-  dxmt::MeasureSurface surface{true, 1280, 720, 2560, 1440};
+  dxmt::MeasureSurface surface{1728, 1117, 3456, 2234, 3456, 2234, 1152, 745};
   double now = 100;
+  uint64_t gpu = 0;
+  double gpu_ms = 5;
 
-  Game() { measure.Start(folder, 0.97, "game.exe", now, files); }
+  explicit Game(double limit = 0, double passes = 0, double known_fps = 0, double known_gpu = 0) {
+    measure.Start({folder, "game.exe", "1/2", limit, passes, known_fps, known_gpu}, now, files);
+  }
 
-  void Second(int fps, uint32_t passes, bool front = true, double length = 1.0) {
+  void Second(int fps, uint32_t passes = 18, bool front = true, double length = 1.0) {
     for (int frame = 1; frame <= fps; frame++) {
-      double at = frame == fps ? now + length : now + length * frame / fps * 0.999;
-      measure.Frame(at, passes, [front] { return front; }, surface, files);
+      double at = frame == fps ? now + length : now + length * frame / fps * 0.99999;
+      gpu += uint64_t(gpu_ms * 1e6);
+      measure.Frame(at, passes, gpu, [front] { return front; }, surface, files);
     }
     now += length;
   }
 
-  std::vector<std::string> Samples() {
-    std::vector<std::string> lines;
-    std::stringstream stream(files.files[samples]);
-    for (std::string line; std::getline(stream, line);)
-      lines.push_back(line);
-    return lines;
+  void Seconds(int count, int fps, uint32_t passes = 18) {
+    for (int second = 0; second < count; second++)
+      Second(fps, passes);
   }
 
-  std::string Field(const std::string &name) {
-    std::stringstream stream(files.files[state]);
+  size_t Samples() {
+    std::stringstream stream(files.files[samples]);
+    size_t count = 0;
+    for (std::string line; std::getline(stream, line);)
+      count++;
+    return count;
+  }
+
+  std::string Field(const std::string &name, const std::string &file = state) {
+    std::stringstream stream(files.files[file]);
     for (std::string line; std::getline(stream, line);)
       if (line.rfind(name + " ", 0) == 0)
         return line.substr(name.size() + 1);
@@ -63,115 +74,162 @@ struct Game {
   }
 };
 
-static void PlaySteady(Game &game) {
-  for (int second = 0; second < 60; second++)
-    game.Second(60, 18);
-}
-
-static void StreakOf19(Game &game) {
-  for (int second = 0; second < 41; second++)
-    game.Second(60, 18);
-  game.Second(80, 18);
-  game.Second(60, 18);
-  for (int second = 0; second < 19; second++)
-    game.Second(60, 18);
-  expect(game.Field("steady") == "19 20" && game.Field("phase") == "steady",
-         "the streak has 19 steady seconds after 60 seconds of play, steady " + game.Field("steady"));
-}
-
-static void Compare(Game &game, int with, int without, uint32_t passes = 18) {
-  int rates[4] = {with, without, without, with};
-  for (int step = 0; step < 4; step++)
-    for (int second = 0; second < 6; second++)
-      game.Second(rates[step], passes);
-}
-
 int main() {
   {
     Game game;
-    game.Second(60, 18);
-    auto lines = game.Samples();
-    expect(lines.size() == 1, "one sample is written for the first second");
-    expect(lines.size() == 1 && lines[0] == "1 60.0 18.00 1 1 0 0 1 0",
-           "the first sample has its second, frame rate, render passes, MetalFX, heavy, steady, counted, measurement and step, got " +
-               (lines.empty() ? std::string() : lines[0]));
+    game.Second(60);
+    expect(game.files.files[samples] == "1 60.0 18.00 5.00 16.7 1 0 0 1728x1117 1152x745\n",
+           "the first sample has second, frame rate, passes, GPU time, longest frame, heavy, counted, stage, size and scene, got " +
+               game.files.files[samples]);
     expect(game.Field("phase") == "start", "the state starts in the wait phase");
+    expect(game.Field("size") == "1728x1117" && game.Field("output") == "3456x2234", "the state has the sizes");
   }
 
   {
     Game game;
-    PlaySteady(game);
-    expect(game.Field("phase") == "measure", "60 steady seconds start a measurement, phase " + game.Field("phase"));
-    Compare(game, 100, 100);
-    auto lines = game.Samples();
-    std::vector<std::string> steps;
-    for (size_t line = 60; line < lines.size(); line++) {
-      std::stringstream fields(lines[line]);
-      std::string second, fps, passes, metalfx, heavy, steady, counted, measurement, step;
-      fields >> second >> fps >> passes >> metalfx >> heavy >> steady >> counted >> measurement >> step;
-      steps.push_back(step + ":" + metalfx + ":" + counted);
-    }
-    std::vector<std::string> expected;
-    for (int step = 1; step <= 4; step++)
-      for (int second = 0; second < 6; second++)
-        expected.push_back(std::to_string(step) + ":" + (step == 1 || step == 4 ? "1" : "0") + ":" + (second == 0 ? "0" : "1"));
-    expect(steps == expected, "the samples go through steps 1 to 4, MetalFX on, off, off, on, with the first second of each step left out");
-    expect(game.Field("measurement 1 kept").rfind("100.0 100.0 100.0 100.0", 0) == 0,
-           "the first measurement ends with its four step averages, got " + game.Field("measurement 1 kept"));
-    expect(game.Field("phase") == "steady", "after one kept measurement the next wait starts, phase " + game.Field("phase"));
-    expect(!game.files.Exists(result), "one kept measurement writes no result");
-    for (int second = 0; second < 20; second++)
-      game.Second(60, 18);
-    expect(game.Field("phase") == "measure", "20 steady seconds start the second measurement, phase " + game.Field("phase"));
-    Compare(game, 100, 100);
-    expect(game.Field("decision") == "on 100.0 100.0", "two kept measurements that agree end with a decision, got " + game.Field("decision"));
-    expect(game.Field("phase") == "done", "the state says done, phase " + game.Field("phase"));
-    expect(game.files.Read(result).find("on 100.0\noff 100.0\nruns 2\n") != std::string::npos,
-           "the result file has both averages and the number of runs, got " + game.files.Read(result));
-    size_t before = game.Samples().size();
-    game.Second(60, 18);
-    expect(game.Samples().size() == before, "no sample is written after the decision");
+    game.Seconds(60, 60);
+    expect(game.Field("phase") == "measure", "60 steady seconds start the measuring, phase " + game.Field("phase"));
+    game.Seconds(29, 60);
+    expect(!game.files.Exists(result), "29 measured seconds write no result");
+    game.Second(60);
+    expect(game.Field("phase") == "done", "three windows that agree end it, phase " + game.Field("phase"));
+    expect(game.Field("fps", result) == "60.0", "the result has the frame rate, got " + game.Field("fps", result));
+    expect(game.Field("gpu", result) == "5.00", "the result has the GPU time of a frame, got " + game.Field("gpu", result));
+    expect(game.Field("seconds", result) == "30", "the result says how long it counted, got " + game.Field("seconds", result));
+    expect(game.Field("size", result) == "1728x1117" && game.Field("scale", result) == "1/2", "the result has the size that was drawn and the scale");
+    expect(game.Field("scene", result) == "1152x745", "the result has the size of the 3D scene, got " + game.Field("scene", result));
   }
 
   {
     Game game;
-    for (int second = 0; second < 40; second++)
-      game.Second(60, 18);
+    game.gpu_ms = 8;
+    game.Seconds(90, 58, 20);
+    expect(game.Field("fps", result) == "58.0", "a title screen is measured when the player stays in it");
+    game.files.Remove(result);
+    game.Seconds(60, 58, 20);
+    expect(!game.files.Exists(result), "the same scene is not measured twice");
+    game.gpu_ms = 55;
+    game.Second(1, 20, true, 4.0);
+    game.Seconds(11, 18, 80);
+    expect(game.Field("phase") == "done", "ten seconds of a heavier scene do not start it again, phase " + game.Field("phase"));
+    game.Seconds(10, 18, 80);
+    expect(game.Field("phase") == "measure", "twenty seconds of a heavier scene do, phase " + game.Field("phase"));
+    game.Seconds(30, 18, 80);
+    expect(game.Field("fps", result) == "18.0" && game.Field("gpu", result) == "55.00", "the heavier scene replaces the title screen, got " +
+                                                                                             game.Field("fps", result));
+    game.files.Remove(result);
+    game.gpu_ms = 9;
+    game.Seconds(60, 60, 20);
+    expect(!game.files.Exists(result), "a lighter scene later changes nothing");
+  }
+
+  {
+    Game game(0, 0, 60.3, 16.5);
+    game.gpu_ms = 16.6;
+    game.Seconds(120, 60, 78);
+    expect(game.files.files.empty(), "later play as heavy as the calibration writes nothing");
+    game.gpu_ms = 30;
+    game.Seconds(21, 33, 90);
+    expect(game.Field("fps", heavier) == "33.0" && game.Field("gpu", heavier) == "30.00", "later play that is much heavier is written once, got " +
+                                                                                              game.files.Read(heavier));
+    game.files.Remove(heavier);
+    game.Seconds(60, 33, 90);
+    expect(game.files.files.empty(), "and not again in the same session");
+  }
+
+  {
+    Game game;
+    game.Seconds(60, 100);
+    game.Seconds(10, 100);
+    game.Seconds(10, 80);
+    game.Seconds(20, 80);
+    expect(game.Field("fps", result) == "80.0", "a window that differs is left out, got " + game.Field("fps", result));
+  }
+
+  {
+    Game game(57);
+    game.Seconds(60, 58);
+    game.Seconds(30, 58);
+    expect(!game.files.Exists(result), "near the limit three windows are not enough");
+    expect(game.Field("window") == "3 6", "near the limit six windows are wanted, got " + game.Field("window"));
+    game.Seconds(30, 58);
+    expect(game.Field("seconds", result) == "60", "near the limit it counts 60 seconds, got " + game.Field("seconds", result));
+  }
+
+  {
+    Game game;
+    game.Seconds(60, 60);
+    for (int window = 0; window < 18; window++)
+      game.Seconds(10, window % 2 ? 40 : 60);
+    expect(game.Field("steady", result) == "0", "a frame rate that keeps moving is marked");
+    expect(game.Field("fps", result) == "50.0", "then the middle windows decide, got " + game.Field("fps", result));
+  }
+
+  {
+    Game game;
+    game.Seconds(60, 60);
+    game.Seconds(5, 60);
+    game.Second(60, 18, false);
+    expect(game.Field("paused") == "1", "in the background it is paused");
+    game.Second(60);
+    game.Seconds(29, 60);
+    expect(!game.files.Exists(result), "a pause starts the window again");
+    game.Second(60);
+    expect(game.files.Exists(result), "and ten seconds later it ends");
+  }
+
+  {
+    Game game;
+    game.Seconds(60, 60, 18);
+    game.Seconds(5, 60, 18);
+    game.Seconds(20, 100, 2);
+    expect(!game.files.Exists(result) && game.Field("window") == "0 3", "a menu is not counted, window " + game.Field("window"));
+  }
+
+  {
+    Game game;
     game.files.Write(start, "");
-    game.Second(60, 18);
-    expect(game.Field("phase") == "measure", "a start request begins a measurement during the wait, phase " + game.Field("phase"));
+    game.Seconds(120, 60, 1);
+    expect(!game.files.Exists(result), "a screen drawn in one render pass, such as an error message, never gives a result");
+  }
+
+  {
+    Game game(0, 40);
+    game.Seconds(90, 60, 18);
+    expect(game.Field("phase") == "steady", "a place much lighter than the one before is not measured, phase " + game.Field("phase"));
+    game.Seconds(20, 60, 30);
+    expect(game.Field("phase") == "measure", "a place as busy is, phase " + game.Field("phase"));
+  }
+
+  {
+    Game game;
+    game.Seconds(40, 60);
+    game.files.Write(start, "");
+    game.Second(60);
+    expect(game.Field("phase") == "measure", "a start request begins measuring, phase " + game.Field("phase"));
     expect(!game.files.Exists(start), "the start request is removed once read");
   }
 
   {
     Game game;
-    for (int second = 0; second < 10; second++)
-      game.Second(60, 18);
-    game.Second(66, 18);
-    expect(game.Field("steady") == "10 20", "a frame rate 10% above the second before counts as steady, steady " + game.Field("steady"));
-    game.Second(73, 18);
-    expect(game.Field("steady") == "0 20", "a frame rate more than 10% above the second before breaks the steady seconds, steady " +
-                                               game.Field("steady"));
-  }
-
-  {
-    Game game;
-    StreakOf19(game);
-    game.Second(60, 18, false);
-    game.Second(60, 18);
-    game.Second(60, 18);
-    expect(game.Field("phase") != "measure", "steady seconds before a pause do not join those after it, phase " + game.Field("phase"));
-    expect(game.Field("steady") == "1 20", "the steady count starts again after a pause, steady " + game.Field("steady"));
-  }
-
-  {
-    Game game;
-    StreakOf19(game);
+    game.Seconds(41, 60);
+    game.Second(80);
+    game.Second(60);
+    game.Seconds(19, 60);
+    expect(game.Field("steady") == "19 20" && game.Field("phase") == "steady", "19 steady seconds, steady " + game.Field("steady"));
     game.Second(1, 18, true, 3.0);
-    game.Second(60, 18);
-    game.Second(60, 18);
-    expect(game.Field("phase") != "measure", "steady seconds before a long frame do not join those after it, phase " + game.Field("phase"));
+    game.Second(60);
+    game.Second(60);
     expect(game.Field("steady") == "1 20", "the steady count starts again after a long frame, steady " + game.Field("steady"));
+  }
+
+  {
+    Game game;
+    game.Seconds(70, 60);
+    game.surface = {2304, 1489, 3456, 2234, 3456, 2234};
+    game.measure.Resized();
+    game.Second(60);
+    expect(game.Field("phase") == "steady" && game.Field("window") == "0 3", "a new size starts again, phase " + game.Field("phase"));
   }
 
   {

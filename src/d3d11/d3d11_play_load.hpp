@@ -13,6 +13,8 @@ namespace dxmt {
 
 class PlayLoad {
 public:
+  void Expect(double passes) { peak_ = passes; }
+
   bool Heavy(double passes) {
     recent_[next_] = passes;
     next_ = (next_ + 1) % 10;

@@ -35,6 +35,35 @@ struct ScalerInfo {
   bool motion_vector_highres;
 };
 
+struct SceneSizes {
+  struct Size {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t draws = 0;
+  };
+
+  std::array<Size, 16> sizes{};
+
+  void
+  add(uint32_t width, uint32_t height, uint32_t draws) {
+    for (auto &size : sizes) {
+      if (size.draws && (size.width != width || size.height != height))
+        continue;
+      size = {width, height, size.draws + draws};
+      return;
+    }
+  }
+
+  Size
+  most() const {
+    Size most;
+    for (auto &size : sizes)
+      if (size.draws > most.draws)
+        most = size;
+    return most;
+  }
+};
+
 struct FrameStatistics {
   Flags<FeatureCompatibility> compatibility_flags;
   uint32_t command_buffer_count = 0;
@@ -55,6 +84,7 @@ struct FrameStatistics {
   clock::duration drawable_blocking_interval{};
   clock::duration present_latency_interval{};
   ScalerInfo last_scaler_info{};
+  SceneSizes scene_sizes{};
 
   void
   reset() {
@@ -77,6 +107,7 @@ struct FrameStatistics {
     drawable_blocking_interval = {};
     present_latency_interval = {};
     last_scaler_info.type = {};
+    scene_sizes = {};
   };
 };
 

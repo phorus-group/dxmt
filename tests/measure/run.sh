@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and runs the host tests of the frame rate comparison's rules.
+# Builds and runs the host tests of the frame rate measuring.
 set -e
 cd "$(dirname "$0")"
 out="$(mktemp -d)"

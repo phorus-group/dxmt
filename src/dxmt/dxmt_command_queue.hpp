@@ -192,6 +192,10 @@ private:
   RingBumpState<HostBufferBlockAllocator, kCommandChunkCPUHeapSize, dxmt::null_mutex> cpu_command_allocator;
   RingBumpState<HostBufferBlockAllocator, 0x1000 /* 4kB */> reftracker_storage_allocator;
   CaptureState capture_state;
+  std::atomic_bool count_gpu_time_ = false;
+  std::atomic_bool count_scenes_ = false;
+  std::atomic_uint64_t gpu_time_ = 0;
+  uint64_t last_gpu_end_ = 0;
 
 public:
   InternalCommandLibrary cmd_library;
@@ -211,6 +215,22 @@ public:
     auto id = ready_for_encode.load(std::memory_order_relaxed);
     return &chunks[id % kCommandChunkCount];
   };
+
+  void
+  CountGpuTime(bool scenes) {
+    count_gpu_time_.store(true, std::memory_order_relaxed);
+    count_scenes_.store(scenes, std::memory_order_relaxed);
+  }
+
+  bool
+  CountsScenes() const {
+    return count_scenes_.load(std::memory_order_relaxed);
+  }
+
+  uint64_t
+  GpuTime() const {
+    return gpu_time_.load(std::memory_order_relaxed);
+  }
 
   uint64_t
   CoherentSeqId() {

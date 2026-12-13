@@ -695,6 +695,8 @@ public:
   EncoderData *startComputePass(uint64_t argument_buffer_size);
   EncoderData *startBlitPass();
 
+  void countSceneDraws(RenderEncoderData *encoder);
+
   void endPass();
 
   constexpr EncoderData *
