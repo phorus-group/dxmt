@@ -104,6 +104,17 @@ struct MTL_PIXEL_SHADER_REFLECTION {
   uint32_t InterpolatedRegisters;
 };
 
+enum SM50_COMPONENT_TYPE {
+  SM50_COMPONENT_NONE = 0,
+  SM50_COMPONENT_FLOAT = 1,
+  SM50_COMPONENT_UINT = 2,
+  SM50_COMPONENT_INT = 3,
+};
+
+struct SM50_REGISTER_COMPONENTS {
+  uint8_t Types[32][4];
+};
+
 struct MTL_SHADER_REFLECTION {
   uint32_t ConstanttBufferTableBindIndex;
   uint32_t ArgumentBufferBindIndex;
@@ -128,6 +139,8 @@ struct MTL_SHADER_REFLECTION {
   uint32_t NumOutputElement;
   uint32_t ThreadsPerPatch;
   uint32_t ArgumentTableQwords;
+  struct SM50_REGISTER_COMPONENTS Inputs;
+  struct SM50_REGISTER_COMPONENTS Outputs;
 };
 
 #if defined(__LP64__) || defined(_WIN64)
@@ -263,6 +276,8 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
   bool component_inputs;
+  bool has_provided_inputs;
+  struct SM50_REGISTER_COMPONENTS provided_inputs;
 };
 
 #define SM50_CONSTANT_CONDITION_NUMBER 0xffffffff

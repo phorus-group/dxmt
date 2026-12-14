@@ -7,6 +7,7 @@
 #include "d3d11_input_layout.hpp"
 #include "sha1/sha1_util.hpp"
 #include "log/log.hpp"
+#include <cstring>
 #include <variant>
 #include <vector>
 
@@ -112,6 +113,8 @@ struct ShaderVariantPixel {
   bool component_inputs;
   bool fixed_conditions = false;
   uint64_t condition_values = 0;
+  bool has_provided_inputs = false;
+  SM50_REGISTER_COMPONENTS provided_inputs = {};
   bool operator==(const this_type &rhs) const {
     return sample_mask == rhs.sample_mask &&
            dual_source_blending == rhs.dual_source_blending &&
@@ -119,7 +122,9 @@ struct ShaderVariantPixel {
            unorm_output_reg_mask == rhs.unorm_output_reg_mask &&
            component_inputs == rhs.component_inputs &&
            fixed_conditions == rhs.fixed_conditions &&
-           condition_values == rhs.condition_values;
+           condition_values == rhs.condition_values &&
+           has_provided_inputs == rhs.has_provided_inputs &&
+           !memcmp(&provided_inputs, &rhs.provided_inputs, sizeof(provided_inputs));
   }
 };
 
@@ -235,6 +240,23 @@ public:
 template <typename Variant>
 std::unique_ptr<CompiledShader>
 CreateVariantShader(MTLD3D11Device *, ManagedShader, Variant);
+
+inline ShaderVariantPixel
+WithInputsFrom(ShaderVariantPixel variant, ManagedShader pixel_shader, ManagedShader previous_stage) {
+  auto &declared = pixel_shader->reflection().Inputs;
+  auto &provided = previous_stage->reflection().Outputs;
+  for (unsigned reg = 0; reg < 32; reg++) {
+    for (unsigned component = 0; component < 4; component++) {
+      if (!declared.Types[reg][component])
+        continue;
+      variant.provided_inputs.Types[reg][component] = provided.Types[reg][component];
+      variant.has_provided_inputs |= provided.Types[reg][component] != declared.Types[reg][component];
+    }
+  }
+  if (!variant.has_provided_inputs)
+    variant.provided_inputs = {};
+  return variant;
+}
 
 } // namespace dxmt
 

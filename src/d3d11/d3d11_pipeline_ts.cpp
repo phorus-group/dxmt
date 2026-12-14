@@ -79,10 +79,10 @@ public:
             pDesc->HullShader, pDesc->GSPassthrough,
             max_potential_factor, !pDesc->RasterizationEnabled});
     if (pDesc->PixelShader) {
-      PixelShader = pDesc->PixelShader->get_shader(ShaderVariantPixel{
+      PixelShader = pDesc->PixelShader->get_shader(WithInputsFrom(ShaderVariantPixel{
           pDesc->SampleMask, pDesc->BlendState->IsDualSourceBlending(),
           depth_stencil_format == WMTPixelFormatInvalid,
-          unorm_output_reg_mask, false});
+          unorm_output_reg_mask, false}, pDesc->PixelShader, pDesc->DomainShader));
       ps_valid_render_targets = pDesc->PixelShader->reflection().PSValidRenderTargets;
     } else {
       PixelShader = nullptr;

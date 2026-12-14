@@ -229,6 +229,28 @@ constexpr air::MSLScalerOrVectorType to_msl_component_type(RegisterComponentType
   }
 }
 
+constexpr SM50_COMPONENT_TYPE to_component_type(RegisterComponentType type) {
+  switch (type) {
+  case RegisterComponentType::Uint:
+    return SM50_COMPONENT_UINT;
+  case RegisterComponentType::Int:
+    return SM50_COMPONENT_INT;
+  default:
+    return SM50_COMPONENT_FLOAT;
+  }
+}
+
+constexpr RegisterComponentType to_register_component_type(uint32_t type) {
+  switch (type) {
+  case SM50_COMPONENT_UINT:
+    return RegisterComponentType::Uint;
+  case SM50_COMPONENT_INT:
+    return RegisterComponentType::Int;
+  default:
+    return RegisterComponentType::Float;
+  }
+}
+
 inline std::string component_attribute_name(uint32_t reg, uint32_t component) {
   return "reg" + std::to_string(reg) + "c" + std::to_string(component);
 }
@@ -271,6 +293,7 @@ struct SignatureContext {
   bool disable_depth_output;
   bool skip_vertex_output;
   bool component_inputs;
+  const SM50_REGISTER_COMPONENTS *provided_inputs;
   uint32_t pull_mode_reg_mask;
   uint32_t unorm_output_reg_mask;
   uint32_t pso_sample_mask;
@@ -289,6 +312,7 @@ struct SignatureContext {
       disable_depth_output(false),
       skip_vertex_output(false),
       component_inputs(false),
+      provided_inputs(nullptr),
       pull_mode_reg_mask(0),
       unorm_output_reg_mask(0),
       pso_sample_mask(0xffffffff) {
@@ -376,6 +400,7 @@ public:
   uint32_t max_output_register = 0;
   uint32_t pso_valid_output_reg_mask = 0;
   uint32_t ps_interpolated_input_mask = 0;
+  SM50_REGISTER_COMPONENTS input_components = {};
   uint32_t max_patch_constant_output_register = 0;
   std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection_cbuffer;
   std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection;

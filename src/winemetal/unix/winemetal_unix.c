@@ -1949,6 +1949,8 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA32 {
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
   bool component_inputs;
+  bool has_provided_inputs;
+  struct SM50_REGISTER_COMPONENTS provided_inputs;
 };
 
 struct SM50_SHADER_CONSTANT_CONDITIONS_DATA32 {
@@ -2043,6 +2045,8 @@ sm50_compilation_argument32_convert(
       data->dual_source_blending = src->dual_source_blending;
       memcpy(data->pixel_formats, src->pixel_formats, sizeof(data->pixel_formats));
       data->component_inputs = src->component_inputs;
+      data->has_provided_inputs = src->has_provided_inputs;
+      data->provided_inputs = src->provided_inputs;
       break;
     }
     case SM50_SHADER_FIND_CONSTANT_CONDITIONS:

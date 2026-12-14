@@ -122,6 +122,13 @@ IOHelper::StoreAtVec4ArrayMasked(llvm::Value *array, llvm::Value *index, llvm::V
 };
 
 llvm::Error
+IOHelper::InitializeInputWithZero(uint32_t to_reg, uint32_t mask) {
+  return StoreAtVec4ArrayMasked(
+      io.input.ptr_int4, air.getInt(to_reg), llvm::ConstantAggregateZero::get(air.getIntTy(4)), mask
+  );
+}
+
+llvm::Error
 IOHelper::InitializeInput(uint32_t with_fnarg_at, uint32_t to_reg, uint32_t mask, bool fix_w_component) {
   llvm::Value *arg = function->getArg(with_fnarg_at);
 

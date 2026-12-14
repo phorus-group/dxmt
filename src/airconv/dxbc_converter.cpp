@@ -355,6 +355,7 @@ llvm::Error convert_dxbc_pixel_shader(
     sig_ctx.dual_source_blending = pso_dual_source_blending;
     sig_ctx.disable_depth_output = pso_disable_depth_output;
     sig_ctx.component_inputs = pso_data && pso_data->component_inputs;
+    sig_ctx.provided_inputs = pso_data && pso_data->has_provided_inputs ? &pso_data->provided_inputs : nullptr;
     sig_ctx.pull_mode_reg_mask = shader_info->pull_mode_reg_mask;
     sig_ctx.unorm_output_reg_mask = pso_unorm_output_reg_mask;
     sig_ctx.pso_sample_mask = pso_sample_mask;
@@ -1399,8 +1400,7 @@ AIRCONV_API int SM50Initialize(
     if (sm50_shader->shader_type == microsoft::D3D10_SB_GEOMETRY_SHADER) {
       auto &gs = pRefl->GeometryShader;
       gs.PassThrough = !binding_cbuffer_mask && !binding_sampler_mask && !binding_uav_mask && !binding_srv_hi_mask &&
-                       !binding_srv_lo_mask &&
-                       sm50_shader->gs_instance_count <= 1 &&
+                       !binding_srv_lo_mask && sm50_shader->gs_instance_count <= 1 &&
                        CheckGSBBIsPassThrough(
                            sm50_shader->entry(), sm50_shader->gs_input_primitive, sm50_shader->gs_output_topology, gs
                        ) &&
@@ -1419,6 +1419,15 @@ AIRCONV_API int SM50Initialize(
     }
     pRefl->NumOutputElement = sm50_shader->max_output_register;
     pRefl->ArgumentTableQwords = binding_table.Size();
+    pRefl->Inputs = sm50_shader->input_components;
+    pRefl->Outputs = {};
+    for (auto &out : sm50_shader->output_signature) {
+      if (out.isSystemValue() || out.stream() || out.reg() >= 32)
+        continue;
+      for (uint32_t component = 0; component < 4; component++)
+        if (out.mask() & (1 << component))
+          pRefl->Outputs.Types[out.reg()][component] = to_component_type(out.componentType());
+    }
   }
 
   *ppShader = (sm50_shader_t)sm50_shader.release();

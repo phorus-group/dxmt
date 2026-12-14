@@ -36,11 +36,11 @@ public:
     }
 
     if (pDesc->PixelShader) {
-      PixelShader = pDesc->PixelShader->get_shader(ShaderVariantPixel{
+      PixelShader = pDesc->PixelShader->get_shader(WithInputsFrom(ShaderVariantPixel{
           pDesc->SampleMask, pDesc->BlendState->IsDualSourceBlending(),
           depth_stencil_format == WMTPixelFormatInvalid,
           unorm_output_reg_mask, !pDesc->SOLayout,
-          pDesc->FixedConditions, pDesc->ConditionValues});
+          pDesc->FixedConditions, pDesc->ConditionValues}, pDesc->PixelShader, pDesc->VertexShader));
       ps_valid_render_targets = pDesc->PixelShader->reflection().PSValidRenderTargets;
     } else {
       PixelShader = nullptr;

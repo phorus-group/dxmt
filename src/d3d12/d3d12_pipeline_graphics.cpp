@@ -575,6 +575,7 @@ public:
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
       data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
@@ -872,6 +873,7 @@ public:
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
       data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
@@ -1106,6 +1108,7 @@ public:
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
       data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
