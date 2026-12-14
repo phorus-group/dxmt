@@ -152,6 +152,13 @@ _MTLCommandBuffer_encodeSignalEvent(void *obj) {
   return STATUS_SUCCESS;
 }
 
+static MTLResourceOptions
+host_options(enum WMTResourceOptions options) {
+  if (TARGET_CPU_ARM64)
+    return (MTLResourceOptions)options & ~MTLResourceCPUCacheModeWriteCombined;
+  return (MTLResourceOptions)options;
+}
+
 static NTSTATUS
 _MTLDevice_newBuffer(void *obj) {
   struct unixcall_mtldevice_newbuffer *params = obj;
@@ -161,10 +168,10 @@ _MTLDevice_newBuffer(void *obj) {
   if (info->memory.ptr) {
     buffer = [device newBufferWithBytesNoCopy:info->memory.ptr
                                        length:info->length
-                                      options:(enum MTLResourceOptions)info->options
+                                      options:host_options(info->options)
                                   deallocator:NULL];
   } else {
-    buffer = [device newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [device newBufferWithLength:info->length options:host_options(info->options)];
     info->memory.ptr = [buffer storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
   }
   params->ret = (obj_handle_t)buffer;
@@ -249,7 +256,7 @@ fill_texture_descriptor(MTLTextureDescriptor *desc, struct WMTTextureInfo *info)
   desc.mipmapLevelCount = info->mipmap_level_count;
   desc.sampleCount = info->sample_count;
   desc.usage = (MTLTextureUsage)info->usage;
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = host_options(info->options);
 };
 
 void
@@ -3046,7 +3053,7 @@ _MTLDevice_newHeap(void *obj) {
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   struct WMTHeapInfo const *info = params->info.ptr;
   MTLHeapDescriptor *desc = [[MTLHeapDescriptor alloc] init];
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = host_options(info->options);
   desc.sparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
   desc.type = (MTLHeapType)info->type;
   desc.size = info->size;
@@ -3062,7 +3069,7 @@ _MTLDevice_heapBufferSizeAndAlign(void *obj) {
   struct unixcall_mtldevice_heapbuffersizeandalign *params = obj;
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   MTLSizeAndAlign ret =
-      [device heapBufferSizeAndAlignWithLength:params->length options:(MTLResourceOptions)params->options];
+      [device heapBufferSizeAndAlignWithLength:params->length options:host_options(params->options)];
   params->ret_size = ret.size;
   params->ret_align = ret.align;
   return STATUS_SUCCESS;
@@ -3089,10 +3096,10 @@ _MTLHeap_newBuffer(void *obj) {
   struct WMTBufferInfo *info = params->info.ptr;
   id<MTLBuffer> buffer;
   if (~params->offset == 0)
-    buffer = [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [heap newBufferWithLength:info->length options:host_options(info->options)];
   else
     buffer =
-        [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options offset:params->offset];
+        [heap newBufferWithLength:info->length options:host_options(info->options) offset:params->offset];
   info->memory.ptr = [heap storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
 
   params->ret = (obj_handle_t)buffer;
@@ -3158,7 +3165,7 @@ _MTLDevice_newIndirectCommandBuffer(void *obj) {
   id<MTLIndirectCommandBuffer> icb =
       [device newIndirectCommandBufferWithDescriptor:desc
                                      maxCommandCount:params->max_count
-                                             options:(MTLResourceOptions)params->options];
+                                             options:host_options(params->options)];
   params->ret = (obj_handle_t)icb;
   info->gpu_resource_id = [icb gpuResourceID]._impl;
   [desc release];
