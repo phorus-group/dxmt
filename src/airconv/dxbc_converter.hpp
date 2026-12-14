@@ -417,6 +417,7 @@ public:
   microsoft::D3D11_SB_TESSELLATOR_DOMAIN tessellation_domain = {};
   std::vector<PatchConstantScalarInfo> patch_constant_scalars;
   uint32_t hull_maximum_threads_per_patch = 0;
+  uint32_t hull_threads_per_patch_low_factor = 0;
   std::vector<ScalarInfo> clip_distance_scalars;
   std::vector<ScalarInfo> cull_distance_scalars;
   microsoft::D3D10_SB_PRIMITIVE gs_input_primitive = {};
@@ -463,6 +464,10 @@ uint32_t next_pow2(uint32_t x);
 size_t estimate_payload_size(SM50ShaderInternal *pHullStage, float factor, uint32_t patch_per_group);
 
 size_t estimate_mesh_size(SM50ShaderInternal *pDomainStage, uint32_t max_potential_factor_int);
+
+uint32_t get_max_group_vertices(SM50ShaderInternal *pDomainStage);
+
+uint32_t get_threads_per_patch_low_factor(SM50ShaderInternal *pHullStage);
 
 std::unique_ptr<BindingMap> setup_binding_table2(
     const ShaderInfo *shader_info, air::FunctionSignatureBuilder &func_signature, llvm::Module &module,

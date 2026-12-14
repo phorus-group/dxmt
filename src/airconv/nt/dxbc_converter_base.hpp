@@ -91,6 +91,14 @@ enum class TessellatorPartitioning {
   fractional_even,
 };
 
+struct DomainLocation {
+  llvm::Value *Location;
+  llvm::Value *Active;
+  llvm::Value *Iterate;
+  llvm::Value *PatchIndex;
+  llvm::Value *PrimitiveIndex;
+};
+
 enum class TessellatorOutputPrimitive {
   point,
   line,
@@ -488,14 +496,19 @@ public:
       llvm::Value *TessFactorOut2, llvm::Value *TessFactorOut3
   );
 
-  llvm::Value *DomainGetPatchIndex(llvm::Value *WorkloadIndex, llvm::Value *DataPtr);
-
-  std::tuple<llvm::Value *, llvm::Value *, llvm::Value *> DomainGetLocation(
-      llvm::Value *WorkloadIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, TessellatorPartitioning Partitioning
+  llvm::Value *HullPackWorkloads(
+      llvm::Value *IsFirst, uint32_t MaxVertices, llvm::Value *CountPtr, llvm::Value *DataPtr, llvm::Value *GroupsPtr
   );
 
-  void
-  DomainGeneratePrimitives(llvm::Value *WorkloadIndex, llvm::Value *DataPtr, TessellatorOutputPrimitive Primitive);
+  DomainLocation DomainGetLocation(
+      llvm::Value *GroupIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, llvm::Value *GroupsPtr,
+      TessellatorPartitioning Partitioning
+  );
+
+  void DomainGeneratePrimitives(
+      llvm::Value *GroupIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, llvm::Value *GroupsPtr,
+      TessellatorOutputPrimitive Primitive
+  );
 
   llvm::Value * CreateGEPInt32WithBoundCheck(BufferResourceHandle &Buffer, llvm::Value* Index);
 

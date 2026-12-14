@@ -265,6 +265,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.vertex_shader_handle->sha1());
   h.update(variant.index_buffer_format);
   h.update(variant.max_potential_tess_factor);
+  h.update(variant.max_group_vertices);
+  h.update(variant.threads_per_patch);
   if (variant.input_layout_handle)
     h.update(variant.input_layout_handle->sha1());
   auto variant_digest = h.final();
@@ -287,6 +289,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
     pso_tess.next = common;
     pso_tess.max_potential_tess_factor = variant.max_potential_tess_factor;
+    pso_tess.max_group_vertices = variant.max_group_vertices;
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;
@@ -314,6 +317,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.gs_passthrough);
   h.update(variant.rasterization_disabled);
   h.update(variant.max_potential_tess_factor);
+  h.update(variant.max_group_vertices);
+  h.update(variant.threads_per_patch);
   auto variant_digest = h.final();
   std::string func_name = "ds_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {
@@ -329,6 +334,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
     pso_tess.next = common;
     pso_tess.max_potential_tess_factor = variant.max_potential_tess_factor;
+    pso_tess.max_group_vertices = variant.max_group_vertices;
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;

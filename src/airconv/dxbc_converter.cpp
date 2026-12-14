@@ -1360,6 +1360,7 @@ AIRCONV_API int SM50Initialize(
         SM50_RETURN_ERROR(errorObj, ppError, 1);
       }
       auto patch_per_group = 32 / threads_per_patch;
+      sm50_shader->hull_threads_per_patch_low_factor = get_threads_per_patch_low_factor(sm50_shader.get());
       float max_tesselation_factor = sm50_shader->max_tesselation_factor;
 
       while (estimate_payload_size(sm50_shader.get(), max_tesselation_factor, patch_per_group) > 16384) {
@@ -1378,6 +1379,7 @@ AIRCONV_API int SM50Initialize(
       sm50_shader->max_tesselation_factor = max_tesselation_factor;
 
       pRefl->ThreadsPerPatch = sm50_shader->hull_maximum_threads_per_patch;
+      pRefl->ThreadsPerPatchLowFactor = sm50_shader->hull_threads_per_patch_low_factor;
       pRefl->Tessellator = {
         .Partition = sm50_shader->tessellation_partition,
         .MaxFactor = sm50_shader->max_tesselation_factor,
@@ -1395,7 +1397,10 @@ AIRCONV_API int SM50Initialize(
         max_potential_tess_factor = tess_factor;
       }
 
-      pRefl->PostTessellator = {.MaxPotentialTessFactor = max_potential_tess_factor};
+      pRefl->PostTessellator = {
+          .MaxPotentialTessFactor = max_potential_tess_factor,
+          .MaxGroupVertices = get_max_group_vertices(sm50_shader.get()),
+      };
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_GEOMETRY_SHADER) {
       auto &gs = pRefl->GeometryShader;

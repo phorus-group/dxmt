@@ -1232,6 +1232,7 @@ initialize(
         SM50_RETURN_ERROR(errorObj, ppError, 1);
       }
       auto patch_per_group = 32 / threads_per_patch;
+      shader->hull_threads_per_patch_low_factor = get_threads_per_patch_low_factor(shader.get());
       float max_tesselation_factor = shader->max_tesselation_factor;
 
       while (estimate_payload_size(shader.get(), max_tesselation_factor, patch_per_group) > 16384) {
@@ -1249,6 +1250,7 @@ initialize(
       shader->hull_maximum_threads_per_patch = 32 / patch_per_group;
       shader->max_tesselation_factor = max_tesselation_factor;
       pRefl->ThreadsPerPatch = shader->hull_maximum_threads_per_patch;
+      pRefl->ThreadsPerPatchLowFactor = shader->hull_threads_per_patch_low_factor;
       pRefl->Tessellator = {
           .Partition = shader->tessellation_partition,
           .MaxFactor = shader->max_tesselation_factor,
@@ -1266,7 +1268,10 @@ initialize(
         max_potential_tess_factor = tess_factor;
       }
 
-      pRefl->PostTessellator = {.MaxPotentialTessFactor = max_potential_tess_factor};
+      pRefl->PostTessellator = {
+          .MaxPotentialTessFactor = max_potential_tess_factor,
+          .MaxGroupVertices = get_max_group_vertices(shader.get()),
+      };
       break;
     }
     default:

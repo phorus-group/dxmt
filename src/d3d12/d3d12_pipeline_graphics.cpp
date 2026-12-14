@@ -1046,6 +1046,9 @@ public:
         pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
         pso_tess.next = &rootsig;
         pso_tess.max_potential_tess_factor = max_potential_factor;
+        pso_tess.max_group_vertices = ref_ds.PostTessellator.MaxGroupVertices;
+        tess_threads_per_patch =
+            max_potential_factor <= SM50_LOW_TESS_FACTOR ? ref_hs.ThreadsPerPatchLowFactor : ref_hs.ThreadsPerPatch;
 
         {
           SM50ShaderBitcode vshs_bitcode;
@@ -1163,7 +1166,6 @@ public:
     InitializeRasterizerState(pDesc);
 
     is_tess = 1;
-    tess_threads_per_patch = ref_hs.ThreadsPerPatch;
 
     return S_OK;
   }

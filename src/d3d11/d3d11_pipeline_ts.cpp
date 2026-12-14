@@ -69,15 +69,19 @@ public:
       );
     }
 
+    threads_per_patch = max_potential_factor <= SM50_LOW_TESS_FACTOR ? hull_reflection.ThreadsPerPatchLowFactor
+                                                                     : hull_reflection.ThreadsPerPatch;
+
     VertexHullShader =
         pDesc->HullShader->get_shader(ShaderVariantTessellationVertexHull{
             pDesc->InputLayout,
             pDesc->VertexShader, pDesc->IndexBufferFormat,
-            max_potential_factor});
+            max_potential_factor, domain_reflection.PostTessellator.MaxGroupVertices, threads_per_patch});
     DomainShader =
         pDesc->DomainShader->get_shader(ShaderVariantTessellationDomain{
             pDesc->HullShader, pDesc->GSPassthrough,
-            max_potential_factor, !pDesc->RasterizationEnabled});
+            max_potential_factor, domain_reflection.PostTessellator.MaxGroupVertices, threads_per_patch,
+            !pDesc->RasterizationEnabled});
     if (pDesc->PixelShader) {
       PixelShader = pDesc->PixelShader->get_shader(WithInputsFrom(ShaderVariantPixel{
           pDesc->SampleMask, pDesc->BlendState->IsDualSourceBlending(),
@@ -93,7 +97,7 @@ public:
   void GetPipeline(MTL_COMPILED_TESSELLATION_MESH_PIPELINE *pPipeline) final {
     ready_.wait(false, std::memory_order_acquire);
     *pPipeline = {state_rasterization_, hull_reflection.NumOutputElement,
-                  hull_reflection.ThreadsPerPatch};
+                  threads_per_patch};
   }
 
   ThreadpoolWork *RunThreadpoolWork() {
@@ -204,6 +208,7 @@ private:
   UINT SampleCount;
 
   MTL_SHADER_REFLECTION hull_reflection;
+  uint32_t threads_per_patch;
 
   CompiledShader *VertexHullShader;
   CompiledShader *PixelShader;

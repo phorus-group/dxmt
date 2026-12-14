@@ -96,6 +96,7 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
 
 struct MTL_POST_TESSELLATOR_REFLECTION {
   uint32_t MaxPotentialTessFactor;
+  uint32_t MaxGroupVertices;
 };
 
 struct MTL_PIXEL_SHADER_REFLECTION {
@@ -139,6 +140,7 @@ struct MTL_SHADER_REFLECTION {
   uint64_t SRVSlotMaskLo;
   uint32_t NumOutputElement;
   uint32_t ThreadsPerPatch;
+  uint32_t ThreadsPerPatchLowFactor;
   uint32_t ArgumentTableQwords;
   struct SM50_REGISTER_COMPONENTS Inputs;
   struct SM50_REGISTER_COMPONENTS Outputs;
@@ -343,10 +345,13 @@ struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA {
   bool strip_topology;
 };
 
+static const uint32_t SM50_LOW_TESS_FACTOR = 8;
+
 struct SM50_SHADER_PSO_TESSELLATOR_DATA {
   void *next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
 };
 
 struct SM50_SHADER_ROOT_SIGNATURE_DATA {
