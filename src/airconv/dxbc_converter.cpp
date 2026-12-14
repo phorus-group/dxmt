@@ -1400,6 +1400,7 @@ AIRCONV_API int SM50Initialize(
       auto &gs = pRefl->GeometryShader;
       gs.PassThrough = !binding_cbuffer_mask && !binding_sampler_mask && !binding_uav_mask && !binding_srv_hi_mask &&
                        !binding_srv_lo_mask &&
+                       sm50_shader->gs_instance_count <= 1 &&
                        CheckGSBBIsPassThrough(
                            sm50_shader->entry(), sm50_shader->gs_input_primitive, sm50_shader->gs_output_topology, gs
                        ) &&
