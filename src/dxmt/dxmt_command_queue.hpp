@@ -89,6 +89,7 @@ private:
 };
 
 constexpr uint32_t kCommandChunkCount = 32;
+constexpr uint32_t kMaxJoinedChunks = 16;
 
 class CommandQueue;
 
@@ -106,7 +107,7 @@ public:
   }
 
   void
-  encode(WMT::CommandBuffer cmdbuf, ArgumentEncodingContext &enc) {
+  encode(ArgumentEncodingContext &enc) {
     enc.$$setEncodingContext(
       chunk_id,
       frame_
@@ -114,12 +115,17 @@ public:
     auto& statistics = enc.currentFrameStatistics();
     auto t0 = clock::now();
     list_enc.execute(enc);
-    attached_cmdbuf = cmdbuf;
     auto t1 = clock::now();
-    readback = enc.flushCommands(cmdbuf, chunk_id, chunk_event_id);
-    auto t2 = clock::now();
     statistics.encode_prepare_interval += (t1 - t0);
-    statistics.encode_flush_interval += (t2 - t1);
+  };
+
+  void
+  flush(WMT::CommandBuffer cmdbuf, ArgumentEncodingContext &enc) {
+    auto& statistics = enc.currentFrameStatistics();
+    auto t0 = clock::now();
+    readback = enc.flushCommands(cmdbuf, chunk_id, chunk_event_id);
+    auto t1 = clock::now();
+    statistics.encode_flush_interval += (t1 - t0);
   };
 
   uint64_t chunk_id;
@@ -128,6 +134,8 @@ public:
   uint64_t signal_frame_latency_fence_;
   QueryReadbacks readback;
   uint64_t resource_initializer_event_id;
+  bool joinable_ = false;
+  bool synchronizes_ = false;
 
 private:
   CommandQueue *queue;
@@ -144,6 +152,8 @@ public:
   void
   reset() noexcept {
     signal_frame_latency_fence_ = ~0ull;
+    joinable_ = false;
+    synchronizes_ = false;
     readback = {};
     list_enc.reset();
     ref_tracker.clear();
@@ -154,7 +164,17 @@ public:
 class CommandQueue {
 
 private:
-  void CommitChunkInternal(CommandChunk &chunk, uint64_t seq);
+  void BeginChunks(CommandChunk &chunk);
+
+  void CommitChunks(uint64_t first, uint64_t end, uint64_t resource_initializer_event_id);
+
+  bool WaitForChunkToJoin(uint64_t next);
+
+  void
+  WakeEncodeThread() {
+    encode_thread_wakes_.fetch_add(1, std::memory_order_release);
+    encode_thread_wakes_.notify_one();
+  }
 
   uint32_t EncodingThread();
 
@@ -163,6 +183,10 @@ private:
   std::atomic_uint64_t ready_for_encode = 1; // we start from 1, so 0 is always coherent
   std::atomic_uint64_t ready_for_commit = 1;
   std::atomic_uint64_t chunk_ongoing = 0;
+  std::atomic_uint64_t encode_thread_wakes_ = 0;
+  std::atomic_bool keep_chunks_apart_ = false;
+  uint64_t committed_seq_ = 0;
+  uint64_t committed_event_seq_id_ = 0;
   CpuFence cpu_coherent;
   CpuFence frame_latency_fence_;
   std::atomic_bool stopped;
@@ -202,6 +226,7 @@ public:
   ArgumentEncodingContext argument_encoding_ctx;
   WMT::Reference<WMT::SharedEvent> event;
   std::uint64_t current_event_seq_id = 0;
+  std::uint64_t submitted_event_seq_id_ = 0;
   FrameStatisticsContainer statistics;
   ResourceInitializer initializer;
   CounterPool counter_pool;
@@ -254,6 +279,11 @@ public:
 
 
   uint64_t
+  SubmittedEventSeqId() {
+    return submitted_event_seq_id_;
+  }
+
+  uint64_t
   SignaledEventSeqId() {
     return event.signaledValue();
   };
@@ -267,7 +297,13 @@ public:
   CurrentChunk & CommitCurrentChunk should be called on the same thread
 
   */
-  void CommitCurrentChunk();
+  void CommitCurrentChunk(bool joinable = false);
+
+  void
+  KeepChunksApart() {
+    keep_chunks_apart_.store(true, std::memory_order_relaxed);
+  }
+
 
   uint64_t CurrentFrameSeq() {
     return frame_count + 1;

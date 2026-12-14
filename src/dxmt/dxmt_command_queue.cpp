@@ -75,6 +75,7 @@ CommandQueue::CommandQueue(WMT::Device device) :
 CommandQueue::~CommandQueue() {
   TRACE("Destructing command queue");
   stopped.store(true);
+  WakeEncodeThread();
   ready_for_encode++;
   ready_for_encode.notify_one();
   ready_for_commit++;
@@ -91,18 +92,21 @@ CommandQueue::~CommandQueue() {
 }
 
 void
-CommandQueue::CommitCurrentChunk() {
+CommandQueue::CommitCurrentChunk(bool joinable) {
   auto chunk_id = ready_for_encode.load(std::memory_order_relaxed);
   auto &chunk = chunks[chunk_id % kCommandChunkCount];
   chunk.chunk_id = chunk_id;
   chunk.chunk_event_id = GetNextEventSeqId();
+  submitted_event_seq_id_ = chunk.chunk_event_id;
   chunk.frame_ = frame_count;
+  chunk.joinable_ = joinable && !keep_chunks_apart_.load(std::memory_order_relaxed);
   chunk.resource_initializer_event_id = initializer.flushToWait();
   auto& statistics = CurrentFrameStatistics();
   statistics.command_buffer_count++;
 #if ASYNC_ENCODING
   ready_for_encode.fetch_add(1, std::memory_order_release);
   ready_for_encode.notify_one();
+  WakeEncodeThread();
 
   auto t0 = clock::now();
   chunk_ongoing.wait(kCommandChunkCount - 1, std::memory_order_acquire);
@@ -111,16 +115,18 @@ CommandQueue::CommitCurrentChunk() {
   statistics.commit_interval += (t1 - t0);
 
 #else
-  CommitChunkInternal(chunk, ready_for_encode.fetch_add(1, std::memory_order_relaxed));
+  auto seq = ready_for_encode.fetch_add(1, std::memory_order_relaxed);
+  BeginChunks(chunk);
+  chunk.encode(argument_encoding_ctx);
+  CommitChunks(seq, seq + 1, chunk.resource_initializer_event_id);
 #endif
 
   cpu_command_allocator.free_blocks(cpu_coherent.signaledValue());
 }
 
 void
-CommandQueue::CommitChunkInternal(CommandChunk &chunk, uint64_t seq) {
-
-  auto pool = WMT::MakeAutoreleasePool();
+CommandQueue::BeginChunks(CommandChunk &chunk) {
+  argument_encoding_ctx.$$resetEncodingHeap();
 
   switch (capture_state.getNextAction(chunk.frame_)) {
   case CaptureState::NextAction::StartCapture: {
@@ -152,16 +158,37 @@ CommandQueue::CommitChunkInternal(CommandChunk &chunk, uint64_t seq) {
   }
   }
 
+}
+
+void
+CommandQueue::CommitChunks(uint64_t first, uint64_t end, uint64_t resource_initializer_event_id) {
   auto cmdbuf = commandQueue.commandBuffer();
-  chunk.attached_cmdbuf = cmdbuf;
-  if (chunk.resource_initializer_event_id) {
-    cmdbuf.encodeWaitForEvent(initializer.event(), chunk.resource_initializer_event_id);
+  if (resource_initializer_event_id) {
+    cmdbuf.encodeWaitForEvent(initializer.event(), resource_initializer_event_id);
   }
-  chunk.encode(chunk.attached_cmdbuf, this->argument_encoding_ctx);
+  for (auto seq = first; seq < end; seq++)
+    chunks[seq % kCommandChunkCount].attached_cmdbuf = cmdbuf;
+  auto &last = chunks[(end - 1) % kCommandChunkCount];
+  last.flush(cmdbuf, argument_encoding_ctx);
+  committed_event_seq_id_ = last.chunk_event_id;
   cmdbuf.commit();
 
-  ready_for_commit.fetch_add(1, std::memory_order_release);
+  committed_seq_ = end - 1;
+  ready_for_commit.fetch_add(end - first, std::memory_order_release);
   ready_for_commit.notify_one();
+}
+
+bool
+CommandQueue::WaitForChunkToJoin(uint64_t next) {
+  while (!stopped.load()) {
+    auto wakes = encode_thread_wakes_.load(std::memory_order_acquire);
+    if (ready_for_encode.load(std::memory_order_acquire) > next)
+      return !chunks[next % kCommandChunkCount].synchronizes_;
+    if (cpu_coherent.signaledValue() >= committed_seq_ || SignaledEventSeqId() >= committed_event_seq_id_)
+      return false;
+    encode_thread_wakes_.wait(wakes, std::memory_order_acquire);
+  }
+  return false;
 }
 
 uint32_t
@@ -175,9 +202,20 @@ CommandQueue::EncodingThread() {
     if (stopped.load())
       break;
     // perform...
-    auto &chunk = chunks[internal_seq % kCommandChunkCount];
-    CommitChunkInternal(chunk, internal_seq);
-    internal_seq++;
+    auto pool = WMT::MakeAutoreleasePool();
+    auto first = internal_seq;
+    uint64_t resource_initializer_event_id = 0;
+    BeginChunks(chunks[first % kCommandChunkCount]);
+    while (true) {
+      auto &chunk = chunks[internal_seq % kCommandChunkCount];
+      chunk.encode(argument_encoding_ctx);
+      resource_initializer_event_id = std::max(resource_initializer_event_id, chunk.resource_initializer_event_id);
+      internal_seq++;
+      if (!chunk.joinable_ || chunk.synchronizes_ || internal_seq - first >= kMaxJoinedChunks ||
+          !argument_encoding_ctx.canJoinChunk() || !WaitForChunkToJoin(internal_seq))
+        break;
+    }
+    CommitChunks(first, internal_seq, resource_initializer_event_id);
   }
   TRACE("encoder thread gracefully terminates");
 #endif
@@ -220,6 +258,7 @@ CommandQueue::WaitForFinishThread() {
 
     chunk.reset();
     cpu_coherent.signal(internal_seq);
+    WakeEncodeThread();
     chunk_ongoing.fetch_sub(1, std::memory_order_release);
     chunk_ongoing.notify_one();
 

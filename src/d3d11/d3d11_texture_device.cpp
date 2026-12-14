@@ -425,6 +425,8 @@ HRESULT CreateDeviceTextureInternal(MTLD3D11Device *pDevice,
     Rc<KeyedMutex> keyed_mutex = {};
     if (finalDesc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX) {
       keyed_mutex = KeyedMutex::create(pDevice->GetMTLDevice());
+    } else {
+      pDevice->GetDXMTDevice().queue().KeepChunksApart();
     }
     runtimeData.mutex_handle = keyed_mutex ? keyed_mutex->globalHandle() : 0;
 
@@ -525,6 +527,8 @@ ImportSharedTextureInternal(
   Rc<KeyedMutex> keyed_mutex;
   if (hSharedKeyedMutex & 0xc0000000)
     keyed_mutex = KeyedMutex::import(pDevice->GetMTLDevice(), hSharedKeyedMutex);
+  else
+    pDevice->GetDXMTDevice().queue().KeepChunksApart();
 
   Com<DeviceTexture<tag>> device_texture = (ref(new DeviceTexture<tag>(&finalDesc, std::move(texture), std::move(keyed_mutex), pDevice)));
   return device_texture->QueryInterface(riid, ppTexture);

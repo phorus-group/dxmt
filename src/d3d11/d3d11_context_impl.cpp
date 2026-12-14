@@ -4380,7 +4380,7 @@ public:
 
     cmdbuf_state = CommandBufferState::Idle;
     if (promote_flush && !defer_commit) {
-      Commit();
+      Commit(true);
       return true;
     }
 

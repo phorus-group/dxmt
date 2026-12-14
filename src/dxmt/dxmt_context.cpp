@@ -881,10 +881,14 @@ ArgumentEncodingContext::resolveRenderPassBarrier() {
 }
 
 void
-ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id) {
+ArgumentEncodingContext::$$resetEncodingHeap() {
   current_buffer_chunk_ = 0;
   cpu_buffer_ = cpu_buffer_chunks_[current_buffer_chunk_].ptr;
   cpu_buffer_offset_ = 0;
+}
+
+void
+ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id) {
   seq_id_ = seq_id;
   frame_id_ = frame_id;
 }
@@ -905,7 +909,16 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
     EncoderData *current = encoder_head.next;
     while (current) {
       encoders[encoder_index++] = current;
-      current = current->next;
+      auto next = current->next;
+      if (current->type == EncoderType::SignalEvent) {
+        auto signal = static_cast<SignalEventData *>(current);
+        if (signal->event == queue_.event && signal->value < event_seq_id) {
+          signal->~SignalEventData();
+          signal->next = nullptr;
+          signal->type = EncoderType::Null;
+        }
+      }
+      current = next;
     }
     assert(encoder_index == encoder_count);
   }
