@@ -353,6 +353,7 @@ llvm::Error convert_dxbc_pixel_shader(
     SignatureContext sig_ctx(prologue, epilogue, func_signature, resource_map);
     sig_ctx.dual_source_blending = pso_dual_source_blending;
     sig_ctx.disable_depth_output = pso_disable_depth_output;
+    sig_ctx.component_inputs = pso_data && pso_data->component_inputs;
     sig_ctx.pull_mode_reg_mask = shader_info->pull_mode_reg_mask;
     sig_ctx.unorm_output_reg_mask = pso_unorm_output_reg_mask;
     sig_ctx.pso_sample_mask = pso_sample_mask;
@@ -613,6 +614,19 @@ llvm::Error convert_dxbc_vertex_shader(
         .user = out.consistentAttributeName(),
         .type = to_msl_type(out.componentType()),
       });
+      if (!gs_passthrough || !gs_passthrough->ComponentOutputs || rasterization_disabled)
+        continue;
+      for (uint32_t component = 0; component < 4; component++) {
+        if (!(out.mask() & (1 << component)))
+          continue;
+        auto index = func_signature.DefineOutput(air::OutputVertex{
+          .user = component_attribute_name(out.reg(), component),
+          .type = to_msl_component_type(out.componentType()),
+        });
+        epilogue.Add([=, reg = out.reg()](llvm::Value *value, IOHelper &io) -> llvm::Expected<llvm::Value *> {
+          return io.PopulateOutputComponent(reg, component, value, index);
+        });
+      }
     }
   }
   if (vertex_so) {

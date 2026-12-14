@@ -218,6 +218,21 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
   BasicBlock *entry, context &ctx, llvm::BasicBlock *return_bb
 );
 
+constexpr air::MSLScalerOrVectorType to_msl_component_type(RegisterComponentType type) {
+  switch (type) {
+  case RegisterComponentType::Uint:
+    return air::msl_uint;
+  case RegisterComponentType::Int:
+    return air::msl_int;
+  default:
+    return air::msl_float;
+  }
+}
+
+inline std::string component_attribute_name(uint32_t reg, uint32_t component) {
+  return "reg" + std::to_string(reg) + "c" + std::to_string(component);
+}
+
 constexpr air::MSLScalerOrVectorType to_msl_type(RegisterComponentType type) {
   switch (type) {
   default:
@@ -255,6 +270,7 @@ struct SignatureContext {
   bool dual_source_blending;
   bool disable_depth_output;
   bool skip_vertex_output;
+  bool component_inputs;
   uint32_t pull_mode_reg_mask;
   uint32_t unorm_output_reg_mask;
   uint32_t pso_sample_mask;
@@ -272,6 +288,7 @@ struct SignatureContext {
       dual_source_blending(false),
       disable_depth_output(false),
       skip_vertex_output(false),
+      component_inputs(false),
       pull_mode_reg_mask(0),
       unorm_output_reg_mask(0),
       pso_sample_mask(0xffffffff) {

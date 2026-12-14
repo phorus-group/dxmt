@@ -1941,6 +1941,7 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA32 {
   uint32_t unorm_output_reg_mask;
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
+  bool component_inputs;
 };
 
 struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
@@ -1952,6 +1953,7 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
   };
   bool RasterizationDisabled;
   bool ProvokingLast;
+  bool ComponentOutputs;
   enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 
@@ -2025,6 +2027,7 @@ sm50_compilation_argument32_convert(
       data->sample_mask = src->sample_mask;
       data->dual_source_blending = src->dual_source_blending;
       memcpy(data->pixel_formats, src->pixel_formats, sizeof(data->pixel_formats));
+      data->component_inputs = src->component_inputs;
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {
@@ -2050,6 +2053,7 @@ sm50_compilation_argument32_convert(
       data->Data = src->Data;
       data->RasterizationDisabled = src->RasterizationDisabled;
       data->ProvokingLast = src->ProvokingLast;
+      data->ComponentOutputs = src->ComponentOutputs;
       data->index_buffer_format = src->index_buffer_format;
       break;
     }

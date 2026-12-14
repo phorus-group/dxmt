@@ -124,6 +124,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(getGlobalShaderFlag());
   h.update(variant.gs_passthrough);
   h.update(variant.rasterization_disabled);
+  h.update(true);
   if (variant.provoking_last) {
     h.update(variant.provoking_last);
     h.update(variant.index_buffer_format);
@@ -140,6 +141,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data_gs_passthrough.DataEncoded = variant.gs_passthrough;
     data_gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
     data_gs_passthrough.ProvokingLast = variant.provoking_last;
+    data_gs_passthrough.ComponentOutputs = true;
     data_gs_passthrough.index_buffer_format = variant.index_buffer_format;
     data_gs_passthrough.next = common;
     if (variant.input_layout_handle) {
@@ -178,6 +180,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.unorm_output_reg_mask);
   h.update(variant.dual_source_blending);
   h.update(variant.disable_depth_output);
+  if (variant.component_inputs)
+    h.update(variant.component_inputs);
   auto variant_digest = h.final();
   std::string func_name = "ps_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
 
@@ -189,6 +193,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data.dual_source_blending = variant.dual_source_blending;
     data.disable_depth_output = variant.disable_depth_output;
     data.unorm_output_reg_mask = variant.unorm_output_reg_mask;
+    data.component_inputs = variant.component_inputs;
     memset(data.pixel_formats, 0, sizeof(data.pixel_formats));
 
     sm50_bitcode_t compile_result = nullptr;
@@ -296,6 +301,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     gs_passthrough.DataEncoded = variant.gs_passthrough;
     gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
     gs_passthrough.ProvokingLast = false;
+    gs_passthrough.ComponentOutputs = false;
     gs_passthrough.index_buffer_format = SM50_INDEX_BUFFER_FORMAT_NONE;
     gs_passthrough.next = &pso_tess;
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;

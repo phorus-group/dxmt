@@ -468,6 +468,19 @@ void handle_signature_ps(
     signature_handlers.push_back([=, type = sig.componentType(), name = sig.consistentAttributeName()]
     (SignatureContext &ctx) {
       bool pull_mode = bool(ctx.pull_mode_reg_mask & (1 << reg)) && interpolation != air::Interpolation::flat;
+      if (ctx.component_inputs && !pull_mode) {
+        for (uint32_t component = 0; component < 4; component++) {
+          if (!(mask & (1 << component)))
+            continue;
+          auto index = ctx.func_signature.DefineInput(InputFragmentStageIn{
+            .user = component_attribute_name(reg, component), .type = to_msl_component_type(type), .interpolation = interpolation, .pull_mode = false
+          });
+          ctx.prologue.Add([=](IOHelper &io) -> llvm::Error {
+            return io.InitializeInput(index, reg, 1 << component);
+          });
+        }
+        return;
+      }
       auto assigned_index = ctx.func_signature.DefineInput(InputFragmentStageIn{
         .user = name, .type = to_msl_type(type), .interpolation = interpolation, .pull_mode = pull_mode
       });

@@ -329,6 +329,14 @@ IOHelper::PopulateOutput(uint32_t from_reg, uint32_t mask, llvm::Value *StructRe
 }
 
 llvm::Value *
+IOHelper::PopulateOutputComponent(uint32_t from_reg, uint32_t component, llvm::Value *StructRet, uint32_t to_element) {
+  auto value = ir.CreateExtractElement(LoadFromArrayAt(io.output.ptr_int4, air.getInt(from_reg)), component);
+  return ir.CreateInsertValue(
+      StructRet, ir.CreateBitCast(value, function->getReturnType()->getStructElementType(to_element)), {to_element}
+  );
+}
+
+llvm::Value *
 IOHelper::PopulateOutputFixUnorm(uint32_t from_reg, uint32_t mask, llvm::Value *StructRet, uint32_t to_element) {
   auto fvec4 = LoadFromArrayAt(io.output.ptr_float4, air.getInt(from_reg));
   auto fixed = ir.CreateFSub(fvec4, GetFloat4Splat(1.0f / 127500.0f) /* magic delta ?! */);

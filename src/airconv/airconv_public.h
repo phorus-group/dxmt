@@ -259,6 +259,7 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
   uint32_t unorm_output_reg_mask;
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
+  bool component_inputs;
 };
 
 struct SM50_IA_INPUT_ELEMENT {
@@ -296,6 +297,7 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA {
   };
   bool RasterizationDisabled;
   bool ProvokingLast;
+  bool ComponentOutputs;
   enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 

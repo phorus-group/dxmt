@@ -49,6 +49,8 @@ public:
   PopulateOutput(uint32_t FromRegister, uint32_t Mask, llvm::Value *StructRet, uint32_t AtElement);
 
   llvm::Value *
+  PopulateOutputComponent(uint32_t from_reg, uint32_t component, llvm::Value *StructRet, uint32_t to_element);
+  llvm::Value *
   PopulateOutputFixUnorm(uint32_t FromRegister, uint32_t Mask, llvm::Value *StructRet, uint32_t AtElement);
 
   llvm::Value *
