@@ -114,7 +114,9 @@ public:
     );
     auto& statistics = enc.currentFrameStatistics();
     auto t0 = clock::now();
+    auto chunk_head = enc.lastEncoder();
     list_enc.execute(enc);
+    enc.trackPassContinuation(chunk_head, ends_inside_pass_);
     auto t1 = clock::now();
     statistics.encode_prepare_interval += (t1 - t0);
   };

@@ -43,8 +43,8 @@ namespace dxmt {
 
 constexpr size_t kCommandChunkCPUHeapSize = 0x400000;
 constexpr size_t kCommandChunkGPUHeapSize = 0x400000;
-constexpr unsigned kMaxJoinedEncoders = 24;
-constexpr unsigned kMaxJoinedEncodersInsidePass = 96;
+constexpr unsigned kMaxJoinedEncoders = 96;
+constexpr int kMaxPassContinuations = 8;
 constexpr size_t kEncodingContextCPUHeapSize = 0x100000;
 constexpr size_t kEncodingContextCPUHeapLifetime = 600;
 
@@ -788,9 +788,15 @@ public:
   $$resetEncodingHeap();
 
   bool
-  canJoinChunk(bool inside_pass) const {
-    return encoder_count_ < (inside_pass ? kMaxJoinedEncodersInsidePass : kMaxJoinedEncoders) &&
-           pending_queries_.empty();
+  expectsPassToContinue(bool inside_pass) const {
+    return pass_continuations_[inside_pass] > 0 && encoder_count_ < kMaxJoinedEncoders && pending_queries_.empty();
+  }
+
+  void trackPassContinuation(const EncoderData *chunk_head, bool inside_pass);
+
+  const EncoderData *
+  lastEncoder() const {
+    return encoder_last;
   }
 
   void bumpVisibilityResultOffset();
@@ -895,6 +901,17 @@ private:
   EncoderData *encoder_last = &encoder_head;
   EncoderData *encoder_current = nullptr;
   unsigned encoder_count_ = 0;
+
+  struct PassTargets {
+    const void *colors[8] = {};
+    const void *depth = nullptr;
+    const void *stencil = nullptr;
+    bool operator==(const PassTargets &) const = default;
+  };
+
+  PassTargets last_targets_;
+  bool last_inside_pass_ = false;
+  int pass_continuations_[2] = {};
   
   uint64_t encoder_id_ = kParityLane; // actually important to not start from 0
   std::array<WMT::Reference<WMT::Fence>, kParityLane> fence_pool_;

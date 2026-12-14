@@ -212,7 +212,7 @@ CommandQueue::EncodingThread() {
       resource_initializer_event_id = std::max(resource_initializer_event_id, chunk.resource_initializer_event_id);
       internal_seq++;
       if (!chunk.joinable_ || chunk.synchronizes_ || internal_seq - first >= kMaxJoinedChunks ||
-          !argument_encoding_ctx.canJoinChunk(chunk.ends_inside_pass_) || !WaitForChunkToJoin(internal_seq))
+          !argument_encoding_ctx.expectsPassToContinue(chunk.ends_inside_pass_) || !WaitForChunkToJoin(internal_seq))
         break;
     }
     CommitChunks(first, internal_seq, resource_initializer_event_id);

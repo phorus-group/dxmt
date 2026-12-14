@@ -895,6 +895,34 @@ ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id
 
 constexpr unsigned kEncoderOptimizerThreshold = 64;
 
+void
+ArgumentEncodingContext::trackPassContinuation(const EncoderData *chunk_head, bool inside_pass) {
+  bool first = true;
+  for (auto encoder = chunk_head->next; encoder; encoder = encoder->next) {
+    if (encoder->type != EncoderType::Render && encoder->type != EncoderType::Clear)
+      continue;
+    PassTargets targets{};
+    bool loads = encoder->type == EncoderType::Render;
+    if (loads) {
+      auto render = static_cast<const RenderEncoderData *>(encoder);
+      for (unsigned i = 0; i < render->render_target_count; i++) {
+        targets.colors[i] = render->colors[i].attachment.ptr();
+        loads &= !targets.colors[i] || render->colors[i].load_action == WMTLoadActionLoad;
+      }
+      targets.depth = render->depth.attachment.ptr();
+      targets.stencil = render->stencil.attachment.ptr();
+    }
+    if (first) {
+      auto &count = pass_continuations_[last_inside_pass_];
+      count = loads && targets == last_targets_ ? std::min(count + 2, kMaxPassContinuations) : std::max(count - 1, 0);
+      first = false;
+    }
+    last_targets_ = targets;
+  }
+  if (!first)
+    last_inside_pass_ = inside_pass;
+}
+
 QueryReadbacks
 ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId, uint64_t event_seq_id) {
   assert(!encoder_current);
