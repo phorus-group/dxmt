@@ -1984,6 +1984,7 @@ struct SM50_SHADER_PSO_TESSELLATOR_DATA32 {
   uint32_t next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
 };
 
 struct SM50_SHADER_ROOT_SIGNATURE_DATA32 {
@@ -2107,6 +2108,7 @@ sm50_compilation_argument32_convert(
       last_arg->next = NULL;
       data->type = src->type;
       data->max_potential_tess_factor = src->max_potential_tess_factor;
+      data->max_group_vertices = src->max_group_vertices;
       break;
     }
     case SM50_SHADER_ROOT_SIGNATURE:
