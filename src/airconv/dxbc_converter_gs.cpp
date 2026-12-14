@@ -355,6 +355,20 @@ convert_dxbc_geometry_shader(
     };
   }
 
+  auto emitted_vertices = builder.CreateAlloca(types._int, nullptr, "emitted_vertices");
+  builder.CreateStore(zero_const, emitted_vertices);
+  resource_map.call_emit = [&, emit = std::move(resource_map.call_emit)]() {
+    auto emitted = builder.CreateLoad(types._int, emitted_vertices);
+    auto allowed = llvm::BasicBlock::Create(context, "emit_vertex", function);
+    auto after = llvm::BasicBlock::Create(context, "after_emit", function);
+    builder.CreateCondBr(builder.CreateICmpULT(emitted, builder.getInt32(max_vertex_out)), allowed, after);
+    builder.SetInsertPoint(allowed);
+    emit();
+    builder.CreateStore(builder.CreateAdd(emitted, one_const), emitted_vertices);
+    builder.CreateBr(after);
+    builder.SetInsertPoint(after);
+  };
+
   auto payload = function->getArg(payload_idx);
   auto valid_primitive_mask =
       builder.CreateLoad(types._int, builder.CreateConstInBoundsGEP1_32(types._int, payload, 1));
