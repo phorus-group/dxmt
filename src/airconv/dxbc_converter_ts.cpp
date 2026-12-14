@@ -751,7 +751,13 @@ convert_dxbc_vertex_hull_shader(
           {builder.getInt32(0), builder.getInt32(pc_scalar.reg), builder.getInt32(pc_scalar.component)}
       );
       if (pc_scalar.tess_factor_index >= 0 && pc_scalar.tess_factor_index < 6) {
-        auto value = builder.CreateBitCast(builder.CreateLoad(types._int, src_ptr), types._float);
+        auto value_bits = builder.CreateLoad(types._int, src_ptr);
+        auto is_nan = builder.CreateICmpUGT(
+            builder.CreateAnd(value_bits, builder.getInt32(0x7fffffff)), builder.getInt32(0x7f800000)
+        );
+        auto value = builder.CreateSelect(
+            is_nan, air.getFloat(0), builder.CreateBitCast(value_bits, types._float)
+        );
         auto value_clamp = air.CreateFPBinOp(llvm::air::AIRBuilder::fmin, value, max_tess_factor_value);
         tess_factors[pc_scalar.tess_factor_index] = value_clamp;
         builder.CreateStore(builder.CreateBitCast(value_clamp, types._int), dst_ptr);
