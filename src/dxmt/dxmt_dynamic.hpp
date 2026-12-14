@@ -61,6 +61,9 @@ private:
   uint32_t name_suballocation_ = 0;
   bool owned_by_command_list_ = false;
   std::atomic_bool written_by_gpu_ = false;
+  bool shares_block_;
+  uint32_t block_size_ = DXMT_PAGE_SIZE;
+  static constexpr uint32_t kLargestBlock = 0x10000;
 };
 
 class DynamicLinearTexture {

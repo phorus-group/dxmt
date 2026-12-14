@@ -345,7 +345,7 @@ public:
     retainAllocation(allocation);
     if (allocation->flags().test(BufferAllocationFlag::GpuReadonly))
       return;
-    auto &tracker = allocation->fenceTrackers[allocation->currentSuballocation()];
+    auto &tracker = allocation->fenceTrackers[0];
     track<stage>(tracker, flags);
   }
 
