@@ -180,7 +180,7 @@ Buffer::allocate(Flags<BufferAllocationFlag> flags, uint32_t block_size) {
     options |= WMTResourceStorageModePrivate;
   }
   if (flags.test(BufferAllocationFlag::GpuManaged)) {
-    options |= WMTResourceStorageModeManaged;
+    options |= device_.hasUnifiedMemory() ? WMTResourceStorageModeShared : WMTResourceStorageModeManaged;
   }
   WMTBufferInfo info;
   info.memory.set(0);
