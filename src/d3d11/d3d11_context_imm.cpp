@@ -370,7 +370,7 @@ public:
       if (ctx_state.has_dirty_op_since_last_event) {
         auto event_id = cmd_queue.GetNextEventSeqId();
         static_cast<MTLD3D11EventQuery *>(pAsync)->Issue(event_id);
-        InvalidateCurrentPass(true);
+        EndPassForFlush();
         EmitOP([event_id](ArgumentEncodingContext &enc) mutable {
           enc.signalEvent(event_id);
         });
@@ -383,7 +383,7 @@ public:
     }
     case D3D11_QUERY_TIMESTAMP: {
       if (auto query = static_cast<MTLD3D11TimestampQuery *>(pAsync)->End()) {
-        InvalidateCurrentPass(true);
+        EndPassForFlush();
         EmitOP([query = Rc(query)](ArgumentEncodingContext &enc) mutable {
           enc.sampleTimestamp(std::move(query));
         });
@@ -507,7 +507,7 @@ public:
     std::lock_guard<d3d11_device_mutex> lock(mutex);
 
     if (ctx_state.has_dirty_op_since_last_event || promote_flush) {
-      InvalidateCurrentPass(true);
+      EndPassForFlush();
       Commit(!hEvent);
     }
     if (hEvent) {
@@ -710,6 +710,13 @@ public:
   }
 
 private:
+  void
+  EndPassForFlush() {
+    if (IsInsideRenderPass())
+      cmd_queue.CurrentChunk()->ends_inside_pass_ = true;
+    InvalidateCurrentPass(true);
+  }
+
   std::vector<Com<MTLD3D11OcclusionQuery>> pending_occlusion_queries;
   CommandQueue &cmd_queue;
   ContextInternalState ctx_state;

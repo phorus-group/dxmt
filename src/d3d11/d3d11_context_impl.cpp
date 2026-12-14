@@ -4333,6 +4333,19 @@ public:
 
   bool promote_flush = false;
 
+  bool
+  IsInsideRenderPass() const {
+    switch (cmdbuf_state) {
+    case CommandBufferState::RenderEncoderActive:
+    case CommandBufferState::RenderPipelineReady:
+    case CommandBufferState::TessellationRenderPipelineReady:
+    case CommandBufferState::GeometryRenderPipelineReady:
+      return true;
+    default:
+      return false;
+    }
+  }
+
   /**
   Render pass can be invalidated by reasons:
   - render target changes (including depth stencil)

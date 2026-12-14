@@ -43,7 +43,8 @@ namespace dxmt {
 
 constexpr size_t kCommandChunkCPUHeapSize = 0x400000;
 constexpr size_t kCommandChunkGPUHeapSize = 0x400000;
-constexpr unsigned kMaxJoinedEncoders = 48;
+constexpr unsigned kMaxJoinedEncoders = 24;
+constexpr unsigned kMaxJoinedEncodersInsidePass = 96;
 constexpr size_t kEncodingContextCPUHeapSize = 0x100000;
 constexpr size_t kEncodingContextCPUHeapLifetime = 600;
 
@@ -787,8 +788,9 @@ public:
   $$resetEncodingHeap();
 
   bool
-  canJoinChunk() const {
-    return encoder_count_ < kMaxJoinedEncoders && pending_queries_.empty();
+  canJoinChunk(bool inside_pass) const {
+    return encoder_count_ < (inside_pass ? kMaxJoinedEncodersInsidePass : kMaxJoinedEncoders) &&
+           pending_queries_.empty();
   }
 
   void bumpVisibilityResultOffset();

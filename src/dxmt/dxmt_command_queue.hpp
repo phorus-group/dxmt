@@ -136,6 +136,7 @@ public:
   uint64_t resource_initializer_event_id;
   bool joinable_ = false;
   bool synchronizes_ = false;
+  bool ends_inside_pass_ = false;
 
 private:
   CommandQueue *queue;
@@ -154,6 +155,7 @@ public:
     signal_frame_latency_fence_ = ~0ull;
     joinable_ = false;
     synchronizes_ = false;
+    ends_inside_pass_ = false;
     readback = {};
     list_enc.reset();
     ref_tracker.clear();
