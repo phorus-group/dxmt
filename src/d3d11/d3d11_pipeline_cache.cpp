@@ -2,6 +2,7 @@
 #include "airconv_public.h"
 #include "d3d11_device.hpp"
 #include "d3d11_shader.hpp"
+#include "d3d11_constant_conditions.hpp"
 #include "d3d11_pipeline.hpp"
 #include "dxmt_shader_cache.hpp"
 #include "dxmt_tasks.hpp"
@@ -65,6 +66,47 @@ template <> struct task_trait<ThreadpoolWork *> {
   void set_done(ThreadpoolWork *task) { task->SetIsDone(true); }
 };
 
+class ConstantConditionSearch final : public ThreadpoolWork {
+public:
+  ConstantConditionSearch(sm50_shader_t shader) : shader_(shader) {}
+
+  ThreadpoolWork *
+  RunThreadpoolWork() final {
+    conditions.resize(kMaxConstantConditions);
+    uint32_t found = 0;
+    SM50_SHADER_CONSTANT_CONDITIONS_DATA data;
+    data.next = nullptr;
+    data.type = SM50_SHADER_FIND_CONSTANT_CONDITIONS;
+    data.num_conditions = conditions.size();
+    data.conditions = conditions.data();
+    data.num_found = &found;
+    sm50_bitcode_t bitcode = nullptr;
+    sm50_error_t error = nullptr;
+    if (SM50Compile(shader_, (SM50_SHADER_COMPILATION_ARGUMENT_DATA *)&data, "main", &bitcode, &error)) {
+      SM50FreeError(error);
+      found = 0;
+    }
+    conditions.resize(found);
+    return this;
+  }
+
+  bool
+  GetIsDone() final {
+    return done_.load(std::memory_order_acquire);
+  }
+
+  void
+  SetIsDone(bool state) final {
+    done_.store(state, std::memory_order_release);
+  }
+
+  std::vector<SM50_CONSTANT_CONDITION> conditions;
+
+private:
+  sm50_shader_t shader_;
+  std::atomic_bool done_ = false;
+};
+
 class PipelineCache : public MTLD3D11PipelineCacheBase {
 
   class CachedSM50Shader final : public Shader {
@@ -74,12 +116,15 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
     MTL_SHADER_REFLECTION reflection_;
     MTL_SM50_SHADER_ARGUMENT *arguments_info_buffer;
     std::unordered_map<ShaderVariant, std::unique_ptr<CompiledShader>> variants;
+    uint32_t bytecode_size_;
+    std::once_flag condition_search_once_;
+    std::unique_ptr<ConstantConditionSearch> condition_search_;
 
   public:
     CachedSM50Shader(PipelineCache *cache, sm50_shader_t shader_transferred,
-                     const Sha1Digest &hash, MTL_SHADER_REFLECTION &reflection)
+                     const Sha1Digest &hash, MTL_SHADER_REFLECTION &reflection, uint32_t bytecode_size)
         : cache(cache), shader(shader_transferred), sha1_(hash),
-          reflection_(reflection) {
+          reflection_(reflection), bytecode_size_(bytecode_size) {
       if (reflection_.NumConstantBuffers + reflection_.NumArguments) {
         arguments_info_buffer = (MTL_SM50_SHADER_ARGUMENT *)malloc(
             sizeof(MTL_SM50_SHADER_ARGUMENT) *
@@ -125,6 +170,18 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
       return c.first->second.get();
     }
     virtual const Sha1Digest &sha1() { return sha1_; };
+
+    virtual bool has_constant_conditions() final {
+      return bytecode_size_ >= kMinBytecodeForConstantConditions && reflection_.NumConstantBuffers;
+    }
+
+    virtual const std::vector<SM50_CONSTANT_CONDITION> *constant_conditions() final {
+      std::call_once(condition_search_once_, [this]() {
+        condition_search_ = std::make_unique<ConstantConditionSearch>(shader);
+        cache->scheduler_.submit(condition_search_.get());
+      });
+      return condition_search_->GetIsDone() ? &condition_search_->conditions : nullptr;
+    }
 
 #ifdef DXMT_DEBUG
     void *bytecode;
@@ -235,7 +292,7 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
       SM50FreeError(err);
       return nullptr;
     }
-    auto shader = std::make_unique<CachedSM50Shader>(this, sm50, sha1, reflection);
+    auto shader = std::make_unique<CachedSM50Shader>(this, sm50, sha1, reflection, BytecodeLength);
     {
       std::unique_lock<std::shared_mutex> lock(mutex_shares);
       auto result = shaders_.find(sha1);

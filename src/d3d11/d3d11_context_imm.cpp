@@ -154,6 +154,8 @@ public:
     if (auto dynamic = GetDynamicBuffer(pResource, &buffer_length, &bind_flag)) {
       if (!pMappedResource)
         return E_INVALIDARG;
+      if (bind_flag & D3D11_BIND_CONSTANT_BUFFER)
+        constants_changed_ = true;
       switch (MapType) {
       case D3D11_MAP_READ:
       case D3D11_MAP_WRITE:

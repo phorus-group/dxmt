@@ -8,6 +8,7 @@
 #include "sha1/sha1_util.hpp"
 #include "log/log.hpp"
 #include <variant>
+#include <vector>
 
 struct MTL_COMPILED_SHADER {
   /**
@@ -109,12 +110,16 @@ struct ShaderVariantPixel {
   bool disable_depth_output;
   uint32_t unorm_output_reg_mask;
   bool component_inputs;
+  bool fixed_conditions = false;
+  uint64_t condition_values = 0;
   bool operator==(const this_type &rhs) const {
     return sample_mask == rhs.sample_mask &&
            dual_source_blending == rhs.dual_source_blending &&
            disable_depth_output == rhs.disable_depth_output &&
            unorm_output_reg_mask == rhs.unorm_output_reg_mask &&
-           component_inputs == rhs.component_inputs;
+           component_inputs == rhs.component_inputs &&
+           fixed_conditions == rhs.fixed_conditions &&
+           condition_values == rhs.condition_values;
   }
 };
 
@@ -218,6 +223,8 @@ public:
   virtual MTL_SM50_SHADER_ARGUMENT *constant_buffers_info() = 0;
   virtual MTL_SM50_SHADER_ARGUMENT *arguments_info() = 0;
   virtual CompiledShader *get_shader(ShaderVariant variant) = 0;
+  virtual bool has_constant_conditions() = 0;
+  virtual const std::vector<SM50_CONSTANT_CONDITION> *constant_conditions() = 0;
   virtual const Sha1Digest& sha1() = 0;
   virtual void dump() = 0;
 

@@ -1951,6 +1951,14 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA32 {
   bool component_inputs;
 };
 
+struct SM50_SHADER_CONSTANT_CONDITIONS_DATA32 {
+  uint32_t next;
+  enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+  uint32_t num_conditions;
+  uint32_t conditions;
+  uint32_t num_found;
+};
+
 struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
   uint32_t next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
@@ -2035,6 +2043,19 @@ sm50_compilation_argument32_convert(
       data->dual_source_blending = src->dual_source_blending;
       memcpy(data->pixel_formats, src->pixel_formats, sizeof(data->pixel_formats));
       data->component_inputs = src->component_inputs;
+      break;
+    }
+    case SM50_SHADER_FIND_CONSTANT_CONDITIONS:
+    case SM50_SHADER_FIX_CONSTANT_CONDITIONS: {
+      struct SM50_SHADER_CONSTANT_CONDITIONS_DATA32 *src = (void *)args32;
+      struct SM50_SHADER_CONSTANT_CONDITIONS_DATA *data = malloc(sizeof(struct SM50_SHADER_CONSTANT_CONDITIONS_DATA));
+      last_arg->next = data;
+      last_arg = (void *)data;
+      last_arg->next = NULL;
+      data->type = src->type;
+      data->num_conditions = src->num_conditions;
+      data->conditions = UInt32ToPtr(src->conditions);
+      data->num_found = UInt32ToPtr(src->num_found);
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {

@@ -208,6 +208,8 @@ enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE {
   SM50_SHADER_PSO_TESSELLATOR = 7,
   SM50_SHADER_ROOT_SIGNATURE = 8,
   SM50_SHADER_ROOT_SIGNATURE2 = 9,
+  SM50_SHADER_FIND_CONSTANT_CONDITIONS = 10,
+  SM50_SHADER_FIX_CONSTANT_CONDITIONS = 11,
   SM50_SHADER_ARGUMENT_TYPE_MAX = 0xffffffff,
 };
 
@@ -260,6 +262,23 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
   bool component_inputs;
+};
+
+#define SM50_CONSTANT_CONDITION_NUMBER 0xffffffff
+
+struct SM50_CONSTANT_CONDITION {
+  uint32_t Predicate;
+  uint32_t Buffer[2];
+  uint32_t Value[2];
+  uint32_t IsTrue;
+};
+
+struct SM50_SHADER_CONSTANT_CONDITIONS_DATA {
+  void *next;
+  enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+  uint32_t num_conditions;
+  struct SM50_CONSTANT_CONDITION *conditions;
+  uint32_t *num_found;
 };
 
 struct SM50_IA_INPUT_ELEMENT {

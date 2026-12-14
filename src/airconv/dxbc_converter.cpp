@@ -24,6 +24,7 @@
 #include "shader_common.hpp"
 
 #include "airconv_context.hpp"
+#include "transforms/constant_conditions.hpp"
 
 #include "ftl.hpp"
 
@@ -1485,6 +1486,18 @@ AIRCONV_API int SM50Compile(
     linkSamplePos(*pModule);
 
   runOptimizationPasses(*pModule);
+
+  SM50_SHADER_CONSTANT_CONDITIONS_DATA *conditions = nullptr;
+  if (args_get_data<SM50_SHADER_FIND_CONSTANT_CONDITIONS, SM50_SHADER_CONSTANT_CONDITIONS_DATA>(pArgs, &conditions)) {
+    auto found = findConstantConditions(*pModule);
+    *conditions->num_found = std::min<uint32_t>(found.size(), conditions->num_conditions);
+    std::copy_n(found.begin(), *conditions->num_found, conditions->conditions);
+    *ppBitcode = nullptr;
+    return 0;
+  }
+  if (args_get_data<SM50_SHADER_FIX_CONSTANT_CONDITIONS, SM50_SHADER_CONSTANT_CONDITIONS_DATA>(pArgs, &conditions) &&
+      fixConstantConditions(*pModule, {conditions->conditions, conditions->num_conditions}))
+    runOptimizationPasses(*pModule);
 
   // Serialize AIR
   auto compiled = new SM50CompiledBitcodeInternal();

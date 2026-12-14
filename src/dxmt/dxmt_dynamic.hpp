@@ -30,6 +30,16 @@ public:
     return name_->mappedMemory(name_suballocation_);
   }
 
+  void
+  markWrittenByGpu() {
+    written_by_gpu_.store(true, std::memory_order_relaxed);
+  }
+
+  bool
+  writtenByGpu() const {
+    return written_by_gpu_.load(std::memory_order_relaxed);
+  }
+
   DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags);
 
   struct QueueEntry {
@@ -50,6 +60,7 @@ private:
   Rc<BufferAllocation> name_;
   uint32_t name_suballocation_ = 0;
   bool owned_by_command_list_ = false;
+  std::atomic_bool written_by_gpu_ = false;
 };
 
 class DynamicLinearTexture {

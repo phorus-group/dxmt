@@ -27,6 +27,8 @@ struct MTL_GRAPHICS_PIPELINE_DESC {
   uint32_t SampleMask;
   uint32_t GSPassthrough;
   bool GSProvokingLast;
+  bool FixedConditions;
+  uint64_t ConditionValues;
 };
 
 struct MTL_COMPUTE_PIPELINE_DESC {
@@ -66,6 +68,8 @@ template <> struct hash<MTL_GRAPHICS_PIPELINE_DESC> {
     state.add((size_t)v.SampleMask);
     state.add((size_t)v.GSPassthrough);
     state.add((size_t)v.GSProvokingLast);
+    state.add((size_t)v.FixedConditions);
+    state.add((size_t)v.ConditionValues);
     state.add((size_t)v.SampleCount);
     state.add((size_t)v.NumColorAttachments);
     for (unsigned i = 0; i < v.NumColorAttachments; i++) {
@@ -136,7 +140,9 @@ template <> struct equal_to<MTL_GRAPHICS_PIPELINE_DESC> {
            (x.IndexBufferFormat == y.IndexBufferFormat) &&
            (x.SampleMask == y.SampleMask) &&
            (x.GSPassthrough == y.GSPassthrough) &&
-           (x.GSProvokingLast == y.GSProvokingLast);
+           (x.GSProvokingLast == y.GSProvokingLast) &&
+           (x.FixedConditions == y.FixedConditions) &&
+           (x.ConditionValues == y.ConditionValues);
   }
 };
 } // namespace std

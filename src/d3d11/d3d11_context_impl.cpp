@@ -22,6 +22,7 @@
 
 #include "Metal.hpp"
 #include "d3d11_annotation.hpp"
+#include "d3d11_constant_conditions.hpp"
 #include "d3d11_context.hpp"
 #include "d3d11_device_child.hpp"
 #include "d3d11_enumerable.hpp"
@@ -1166,6 +1167,7 @@ public:
           cmd.dst_offset = DstAlignedByteOffset + dst_offset;
         });
       } else if (auto dst_bind = GetResourceCommon(pDstBuffer)) {
+        MarkWrittenByGpu(pDstBuffer);
         SwitchToBlitEncoder(CommandBufferState::BlitEncoderActive);
         EmitOP([=, dst = dst_bind->buffer(), counter = uav->counter(),
                 uav_buffer = uav->buffer()](ArgumentEncodingContext &enc) {
@@ -1243,6 +1245,7 @@ public:
         // So it's legal?
         UNIMPLEMENTED("update buffer: staging");
       } else if (auto bindable = GetResourceCommon(pDstResource)) {
+        MarkWrittenByGpu(pDstResource);
         auto [staging_buffer, offset] = AllocateStagingBuffer(copy_len, 16);
         staging_buffer.updateContents(offset, pSrcData, copy_len);
         SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
@@ -3502,6 +3505,8 @@ public:
     std::lock_guard<mutex_t> lock(mutex);
 
     auto &ShaderStage = state_.ShaderStages[Stage];
+    if constexpr (Stage == PipelineStage::Pixel)
+      constants_changed_ = true;
 
     for (unsigned slot = StartSlot; slot < StartSlot + NumBuffers; slot++) {
       auto pConstantBuffer = ppConstantBuffers[slot - StartSlot];
@@ -3856,6 +3861,7 @@ public:
       ID3D11Buffer *pDstResource, uint32_t DstSubresource, uint32_t DstX, uint32_t DstY, uint32_t DstZ,
       ID3D11Buffer *pSrcResource, uint32_t SrcSubresource, const D3D11_BOX *pSrcBox
   ) {
+    MarkWrittenByGpu(pDstResource);
     D3D11_BUFFER_DESC dst_desc;
     D3D11_BUFFER_DESC src_desc;
     pDstResource->GetDesc(&dst_desc);
@@ -4333,6 +4339,20 @@ public:
 
   bool promote_flush = false;
 
+  struct PipelineVersion {
+    uint64_t values;
+    uint64_t last_use;
+    uint32_t uses;
+    MTLCompiledGraphicsPipeline *pipeline;
+  };
+
+  bool constants_changed_ = false;
+  uint64_t pipeline_version_uses_ = 0;
+  MTLCompiledGraphicsPipeline *general_pipeline_ = nullptr;
+  MTLCompiledGraphicsPipeline *current_pipeline_ = nullptr;
+  MTL_GRAPHICS_PIPELINE_DESC general_pipeline_desc_;
+  std::unordered_map<MTLCompiledGraphicsPipeline *, std::vector<PipelineVersion>> pipeline_versions_;
+
   bool
   IsInsideRenderPass() const {
     switch (cmdbuf_state) {
@@ -4756,6 +4776,8 @@ public:
     }
     Desc.IndexBufferFormat = CurrentIndexBufferFormat<IndexedDraw>();
     Desc.SampleCount = state_.OutputMerger.SampleCount;
+    Desc.FixedConditions = false;
+    Desc.ConditionValues = 0;
   }
 
   template <bool IndexedDraw>
@@ -4886,6 +4908,115 @@ public:
   Assume we have all things needed to build PSO
   If the current encoder is not a render encoder, switch to it.
   */
+  void
+  UseGraphicsPipeline(MTLCompiledGraphicsPipeline *pipeline) {
+    EmitST([pipeline](ArgumentEncodingContext& enc) {
+      MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
+      pipeline->GetPipeline(&GraphicsPipeline); // may block
+      if (!GraphicsPipeline.PipelineState)
+        return;
+      auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setpso>();
+      cmd.type = WMTRenderCommandSetPSO;
+      cmd.pso = GraphicsPipeline.PipelineState;
+      enc.currentRenderEncoder()->last_pso = GraphicsPipeline.PipelineState;
+    });
+  }
+
+  void
+  MarkWrittenByGpu(ID3D11Resource *pBuffer) {
+    UINT length = 0, bind_flags = 0;
+    if (auto dynamic = GetDynamicBuffer(pBuffer, &length, &bind_flags))
+      dynamic->markWrittenByGpu();
+  }
+
+  bool
+  ReadPixelConstant(uint32_t argument_offset, uint32_t dword, uint32_t &value) {
+    auto shader = general_pipeline_desc_.PixelShader;
+    auto buffers = shader->constant_buffers_info();
+    for (unsigned i = 0; i < shader->reflection().NumConstantBuffers; i++) {
+      if (buffers[i].StructurePtrOffset != argument_offset)
+        continue;
+      auto &bindings = state_.ShaderStages[PipelineStage::Pixel].ConstantBuffers;
+      if (!bindings.test_bound(buffers[i].SM50BindingSlot))
+        return false;
+      auto &binding = bindings[buffers[i].SM50BindingSlot];
+      UINT length = 0, bind_flags = 0;
+      auto dynamic = binding.Buffer->dynamicBuffer(&length, &bind_flags);
+      if (!dynamic || dynamic->writtenByGpu())
+        return false;
+      uint64_t offset = uint64_t(binding.FirstConstant) * 16 + uint64_t(dword) * 4;
+      if (dword >= uint64_t(binding.NumConstants) * 4 || offset + 4 > length)
+        return false;
+      memcpy(&value, ptr_add(dynamic->immediateMappedMemory(), offset), 4);
+      return true;
+    }
+    return false;
+  }
+
+  MTLCompiledGraphicsPipeline *
+  FindPipelineForConstants() {
+    auto conditions = general_pipeline_desc_.PixelShader->constant_conditions();
+    if (!conditions) {
+      constants_changed_ = true;
+      return general_pipeline_;
+    }
+    if (conditions->empty())
+      return general_pipeline_;
+    uint64_t values = 0;
+    for (size_t i = 0; i < conditions->size(); i++) {
+      auto &condition = (*conditions)[i];
+      uint32_t sides[2];
+      for (unsigned side = 0; side < 2; side++) {
+        if (condition.Buffer[side] == SM50_CONSTANT_CONDITION_NUMBER)
+          sides[side] = condition.Value[side];
+        else if (!ReadPixelConstant(condition.Buffer[side], condition.Value[side], sides[side]))
+          return general_pipeline_;
+      }
+      values |= uint64_t(EvaluateConstantCondition(condition.Predicate, sides[0], sides[1])) << i;
+    }
+    auto &versions = pipeline_versions_[general_pipeline_];
+    auto version = std::find_if(versions.begin(), versions.end(), [=](auto &v) { return v.values == values; });
+    if (version == versions.end()) {
+      if (versions.size() < kMaxTrackedPixelShaderVersions)
+        version = versions.insert(versions.end(), PipelineVersion{});
+      else
+        version = std::min_element(versions.begin(), versions.end(), [](auto &a, auto &b) {
+          return std::pair(a.pipeline != nullptr, a.last_use) < std::pair(b.pipeline != nullptr, b.last_use);
+        });
+      *version = {values, 0, 0, nullptr};
+    }
+    version->last_use = ++pipeline_version_uses_;
+    if (!version->pipeline) {
+      if (++version->uses < kUsesBeforePixelShaderVersion ||
+          std::count_if(versions.begin(), versions.end(), [](auto &v) { return v.pipeline != nullptr; }) >=
+              kMaxPixelShaderVersions)
+        return general_pipeline_;
+      auto desc = general_pipeline_desc_;
+      desc.FixedConditions = true;
+      desc.ConditionValues = values;
+      device->CreateGraphicsPipeline(&desc, &version->pipeline);
+    }
+    if (!version->pipeline->GetIsDone()) {
+      constants_changed_ = true;
+      return general_pipeline_;
+    }
+    MTL_COMPILED_GRAPHICS_PIPELINE compiled{};
+    version->pipeline->GetPipeline(&compiled);
+    return compiled.PipelineState ? version->pipeline : general_pipeline_;
+  }
+
+  void
+  UpdatePipelineForConstants() {
+    if (!general_pipeline_ || !constants_changed_ || cmdbuf_state != CommandBufferState::RenderPipelineReady)
+      return;
+    constants_changed_ = false;
+    auto pipeline = FindPipelineForConstants();
+    if (pipeline == current_pipeline_)
+      return;
+    UseGraphicsPipeline(pipeline);
+    current_pipeline_ = pipeline;
+  }
+
   template <bool IndexedDraw, bool IndirectDraw>
   DrawCallStatus
   FinalizeCurrentRenderPipeline() {
@@ -4917,16 +5048,15 @@ public:
     InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc, gs_mode);
 
     device->CreateGraphicsPipeline(&pipelineDesc, &pipeline);
-    EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
-      MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
-      pso->GetPipeline(&GraphicsPipeline); // may block
-      if (!GraphicsPipeline.PipelineState)
-        return;
-      auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setpso>();
-      cmd.type = WMTRenderCommandSetPSO;
-      cmd.pso = GraphicsPipeline.PipelineState;
-      enc.currentRenderEncoder()->last_pso = GraphicsPipeline.PipelineState;
-    });
+    UseGraphicsPipeline(pipeline);
+    if (pipelineDesc.PixelShader && pipelineDesc.PixelShader->has_constant_conditions() &&
+        this->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+      general_pipeline_ = current_pipeline_ = pipeline;
+      general_pipeline_desc_ = pipelineDesc;
+      constants_changed_ = true;
+    } else {
+      general_pipeline_ = nullptr;
+    }
 
     cmdbuf_state = CommandBufferState::RenderPipelineReady;
 
@@ -4952,6 +5082,7 @@ public:
     if (status = FinalizeCurrentRenderPipeline<IndexedDraw, IndirectDraw>(); status == DrawCallStatus::Invalid) {
       return status;
     }
+    UpdatePipelineForConstants();
     UpdateVertexBuffer();
     UpdateSOTargets();
     if (dirty_state.any(DirtyState::DepthStencilState)) {

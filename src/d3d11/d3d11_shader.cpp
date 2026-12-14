@@ -182,6 +182,10 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.disable_depth_output);
   if (variant.component_inputs)
     h.update(variant.component_inputs);
+  if (variant.fixed_conditions) {
+    h.update(variant.fixed_conditions);
+    h.update(variant.condition_values);
+  }
   auto variant_digest = h.final();
   std::string func_name = "ps_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
 
@@ -195,6 +199,20 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data.unorm_output_reg_mask = variant.unorm_output_reg_mask;
     data.component_inputs = variant.component_inputs;
     memset(data.pixel_formats, 0, sizeof(data.pixel_formats));
+
+    std::vector<SM50_CONSTANT_CONDITION> conditions;
+    SM50_SHADER_CONSTANT_CONDITIONS_DATA fixed;
+    if (variant.fixed_conditions) {
+      conditions = *shader->constant_conditions();
+      for (size_t i = 0; i < conditions.size(); i++)
+        conditions[i].IsTrue = (variant.condition_values >> i) & 1;
+      fixed.type = SM50_SHADER_FIX_CONSTANT_CONDITIONS;
+      fixed.next = common;
+      fixed.num_conditions = conditions.size();
+      fixed.conditions = conditions.data();
+      fixed.num_found = nullptr;
+      data.next = &fixed;
+    }
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;
