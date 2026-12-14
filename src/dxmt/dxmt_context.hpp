@@ -789,7 +789,7 @@ public:
 
   bool
   expectsPassToContinue(bool inside_pass) const {
-    return pass_continuations_[inside_pass] > 0 && encoder_count_ < kMaxJoinedEncoders && pending_queries_.empty();
+    return inside_pass && pass_continuations_ > 0 && encoder_count_ < kMaxJoinedEncoders && pending_queries_.empty();
   }
 
   void trackPassContinuation(const EncoderData *chunk_head, bool inside_pass);
@@ -911,7 +911,7 @@ private:
 
   PassTargets last_targets_;
   bool last_inside_pass_ = false;
-  int pass_continuations_[2] = {};
+  int pass_continuations_ = 0;
   
   uint64_t encoder_id_ = kParityLane; // actually important to not start from 0
   std::array<WMT::Reference<WMT::Fence>, kParityLane> fence_pool_;

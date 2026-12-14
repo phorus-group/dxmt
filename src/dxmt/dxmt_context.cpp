@@ -912,11 +912,10 @@ ArgumentEncodingContext::trackPassContinuation(const EncoderData *chunk_head, bo
       targets.depth = render->depth.attachment.ptr();
       targets.stencil = render->stencil.attachment.ptr();
     }
-    if (first) {
-      auto &count = pass_continuations_[last_inside_pass_];
-      count = loads && targets == last_targets_ ? std::min(count + 2, kMaxPassContinuations) : std::max(count - 1, 0);
-      first = false;
-    }
+    if (first && last_inside_pass_)
+      pass_continuations_ = loads && targets == last_targets_ ? std::min(pass_continuations_ + 2, kMaxPassContinuations)
+                                                              : std::max(pass_continuations_ - 1, 0);
+    first = false;
     last_targets_ = targets;
   }
   if (!first)
