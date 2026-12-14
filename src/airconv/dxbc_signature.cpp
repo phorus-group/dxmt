@@ -1,4 +1,3 @@
-#include <bit>
 /*
  * Copyright 2026 Feifan He for CodeWeavers
  *
@@ -17,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <bit>
 #include "dxbc_converter.hpp"
 #include <format>
 
@@ -467,10 +467,11 @@ void handle_signature_ps(
     if (interpolation != air::Interpolation::flat)
       sm50_shader->ps_interpolated_input_mask |= 1u << reg;
     for (uint32_t component = 0; component < 4; component++)
-      if (mask & (1 << component))
+      if (mask & (1 << component)) {
         sm50_shader->input_components.Types[reg][component] = to_component_type(sig.componentType());
-    signature_handlers.push_back([=, declared_type = sig.componentType(), name = sig.consistentAttributeName(),
-                                  first_component = std::countr_zero(sig.mask() & 0xFu)]
+        sm50_shader->input_components.FirstComponents[reg][component] = std::countr_zero(sig.mask() & 0xFu);
+      }
+    signature_handlers.push_back([=, declared_type = sig.componentType(), name = sig.consistentAttributeName()]
     (SignatureContext &ctx) {
       bool pull_mode = bool(ctx.pull_mode_reg_mask & (1 << reg)) && interpolation != air::Interpolation::flat;
       auto provided_type = [&](uint32_t component) {
@@ -499,18 +500,31 @@ void handle_signature_ps(
         }
         return;
       }
-      if (!pull_mode && provided_type(first_component) == SM50_COMPONENT_NONE) {
-        ctx.prologue.Add([=](IOHelper &io) -> llvm::Error {
-          return io.InitializeInputWithZero(reg, mask);
-        });
+      if (!pull_mode && ctx.provided_inputs) {
+        for (uint32_t component = 0; component < 4; component++) {
+          if (!(mask & (1 << component)))
+            continue;
+          if (provided_type(component) == SM50_COMPONENT_NONE) {
+            ctx.prologue.Add([=](IOHelper &io) -> llvm::Error {
+              return io.InitializeInputWithZero(reg, 1 << component);
+            });
+            continue;
+          }
+          auto type = to_register_component_type(provided_type(component));
+          auto index = ctx.func_signature.DefineInput(InputFragmentStageIn{
+            .user = register_attribute_name(reg, ctx.provided_inputs->FirstComponents[reg][component]), .type = to_msl_type(type), .interpolation = interpolation_for(type), .pull_mode = false
+          });
+          ctx.prologue.Add([=](IOHelper &io) -> llvm::Error {
+            return io.InitializeInput(index, reg, 1 << component);
+          });
+        }
         return;
       }
-      auto type = pull_mode ? declared_type : to_register_component_type(provided_type(first_component));
       auto assigned_index = ctx.func_signature.DefineInput(InputFragmentStageIn{
-        .user = name, .type = to_msl_type(type), .interpolation = pull_mode ? interpolation : interpolation_for(type), .pull_mode = pull_mode
+        .user = name, .type = to_msl_type(declared_type), .interpolation = interpolation, .pull_mode = pull_mode
       });
       if (pull_mode) {
-        assert(type == RegisterComponentType::Float && "otherwise the input register contains mixed data type");
+        assert(declared_type == RegisterComponentType::Float && "otherwise the input register contains mixed data type");
         ctx.resource.interpolant_map[reg] = interpolant_descriptor{
           assigned_index,
           (interpolation == air::Interpolation::sample_perspective ||

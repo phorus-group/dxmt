@@ -251,6 +251,10 @@ constexpr RegisterComponentType to_register_component_type(uint32_t type) {
   }
 }
 
+inline std::string register_attribute_name(uint32_t reg, uint32_t first_component) {
+  return "reg" + std::to_string(reg) + "_" + std::to_string(first_component);
+}
+
 inline std::string component_attribute_name(uint32_t reg, uint32_t component) {
   return "reg" + std::to_string(reg) + "c" + std::to_string(component);
 }
@@ -357,7 +361,7 @@ public:
   }
 
   std::string consistentAttributeName() const {
-    return "reg" + std::to_string(register_) + "_" + std::to_string(std::countr_zero(mask_ & 0xFu));
+    return register_attribute_name(register_, std::countr_zero(mask_ & 0xFu));
   }
 
   uint32_t stream() const { return stream_; }

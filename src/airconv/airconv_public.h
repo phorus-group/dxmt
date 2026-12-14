@@ -113,6 +113,7 @@ enum SM50_COMPONENT_TYPE {
 
 struct SM50_REGISTER_COMPONENTS {
   uint8_t Types[32][4];
+  uint8_t FirstComponents[32][4];
 };
 
 struct MTL_SHADER_REFLECTION {

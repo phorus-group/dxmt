@@ -251,6 +251,10 @@ WithInputsFrom(ShaderVariantPixel variant, ManagedShader pixel_shader, ManagedSh
         continue;
       variant.provided_inputs.Types[reg][component] = provided.Types[reg][component];
       variant.has_provided_inputs |= provided.Types[reg][component] != declared.Types[reg][component];
+      if (variant.component_inputs || !provided.Types[reg][component])
+        continue;
+      variant.provided_inputs.FirstComponents[reg][component] = provided.FirstComponents[reg][component];
+      variant.has_provided_inputs |= provided.FirstComponents[reg][component] != declared.FirstComponents[reg][component];
     }
   }
   if (!variant.has_provided_inputs)

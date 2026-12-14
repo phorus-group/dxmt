@@ -1425,8 +1425,10 @@ AIRCONV_API int SM50Initialize(
       if (out.isSystemValue() || out.stream() || out.reg() >= 32)
         continue;
       for (uint32_t component = 0; component < 4; component++)
-        if (out.mask() & (1 << component))
+        if (out.mask() & (1 << component)) {
           pRefl->Outputs.Types[out.reg()][component] = to_component_type(out.componentType());
+          pRefl->Outputs.FirstComponents[out.reg()][component] = std::countr_zero(out.mask() & 0xFu);
+        }
     }
   }
 
