@@ -1223,6 +1223,7 @@ initialize(
       pRefl->GeometryShader.GSPassThrough = ~0u;
       pRefl->GeometryShader.PassThrough = false;
       pRefl->GeometryShader.Primitive = shader->gs_input_primitive;
+      pRefl->GeometryShader.ThreadsPerMeshThreadgroup = dxbc::get_geometry_threads_per_mesh_threadgroup(shader.get());
       break;
     case microsoft::D3D11_SB_HULL_SHADER: {
       auto threads_per_patch = next_pow2(shader->hull_maximum_threads_per_patch);

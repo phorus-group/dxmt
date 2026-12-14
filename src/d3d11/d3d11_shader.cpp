@@ -399,6 +399,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   Sha1HashState h;
   h.update(getGlobalShaderFlag());
   h.update(variant.geometry_shader_handle->sha1());
+  h.update(variant.geometry_shader_handle->reflection().GeometryShader.ThreadsPerMeshThreadgroup);
   h.update(variant.index_buffer_format);
   h.update(variant.strip_topology);
   if (variant.input_layout_handle)
@@ -450,6 +451,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(getGlobalShaderFlag());
   h.update(variant.vertex_shader_handle->sha1());
   h.update(variant.strip_topology);
+  h.update(shader->reflection().GeometryShader.ThreadsPerMeshThreadgroup);
   auto variant_digest = h.final();
   std::string func_name = "gs_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {

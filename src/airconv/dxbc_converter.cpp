@@ -1409,6 +1409,7 @@ AIRCONV_API int SM50Initialize(
       if (!gs.PassThrough)
         gs.GSPassThrough = ~0u;
       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
+      pRefl->GeometryShader.ThreadsPerMeshThreadgroup = get_geometry_threads_per_mesh_threadgroup(sm50_shader.get());
     }
     if (sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER) {
       pRefl->PixelShader.ValidRenderTargets = sm50_shader->pso_valid_output_reg_mask;

@@ -91,6 +91,7 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
   uint32_t PassThrough;
   uint32_t FlatRegisters;
   uint32_t ProvokingLast;
+  uint32_t ThreadsPerMeshThreadgroup;
 };
 
 struct MTL_POST_TESSELLATOR_REFLECTION {

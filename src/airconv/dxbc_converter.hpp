@@ -403,6 +403,8 @@ public:
   }
 };
 
+uint32_t get_geometry_threads_per_mesh_threadgroup(const SM50ShaderInternal *geometry_shader);
+
 class SM50ErrorInternal {
 public:
   llvm::SmallVector<char, 0> buf;
