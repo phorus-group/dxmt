@@ -124,6 +124,11 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(getGlobalShaderFlag());
   h.update(variant.gs_passthrough);
   h.update(variant.rasterization_disabled);
+  h.update(true);
+  if (variant.provoking_last) {
+    h.update(variant.provoking_last);
+    h.update(variant.index_buffer_format);
+  }
   if (variant.input_layout_handle)
     h.update(variant.input_layout_handle->sha1());
   auto variant_digest = h.final();
@@ -135,6 +140,9 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data_gs_passthrough.type = SM50_SHADER_GS_PASS_THROUGH;
     data_gs_passthrough.DataEncoded = variant.gs_passthrough;
     data_gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
+    data_gs_passthrough.ProvokingLast = variant.provoking_last;
+    data_gs_passthrough.ComponentOutputs = true;
+    data_gs_passthrough.index_buffer_format = variant.index_buffer_format;
     data_gs_passthrough.next = common;
     if (variant.input_layout_handle) {
       data_gs_passthrough.next = &data_ia_layout;
@@ -172,6 +180,14 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.unorm_output_reg_mask);
   h.update(variant.dual_source_blending);
   h.update(variant.disable_depth_output);
+  if (variant.component_inputs)
+    h.update(variant.component_inputs);
+  if (variant.fixed_conditions) {
+    h.update(variant.fixed_conditions);
+    h.update(variant.condition_values);
+  }
+  if (variant.has_provided_inputs)
+    h.update(variant.provided_inputs);
   auto variant_digest = h.final();
   std::string func_name = "ps_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
 
@@ -183,7 +199,24 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     data.dual_source_blending = variant.dual_source_blending;
     data.disable_depth_output = variant.disable_depth_output;
     data.unorm_output_reg_mask = variant.unorm_output_reg_mask;
+    data.component_inputs = variant.component_inputs;
+    data.has_provided_inputs = variant.has_provided_inputs;
+    data.provided_inputs = variant.provided_inputs;
     memset(data.pixel_formats, 0, sizeof(data.pixel_formats));
+
+    std::vector<SM50_CONSTANT_CONDITION> conditions;
+    SM50_SHADER_CONSTANT_CONDITIONS_DATA fixed;
+    if (variant.fixed_conditions) {
+      conditions = *shader->constant_conditions();
+      for (size_t i = 0; i < conditions.size(); i++)
+        conditions[i].IsTrue = (variant.condition_values >> i) & 1;
+      fixed.type = SM50_SHADER_FIX_CONSTANT_CONDITIONS;
+      fixed.next = common;
+      fixed.num_conditions = conditions.size();
+      fixed.conditions = conditions.data();
+      fixed.num_found = nullptr;
+      data.next = &fixed;
+    }
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;
@@ -232,6 +265,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.vertex_shader_handle->sha1());
   h.update(variant.index_buffer_format);
   h.update(variant.max_potential_tess_factor);
+  h.update(variant.max_group_vertices);
+  h.update(variant.threads_per_patch);
   if (variant.input_layout_handle)
     h.update(variant.input_layout_handle->sha1());
   auto variant_digest = h.final();
@@ -254,6 +289,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
     pso_tess.next = common;
     pso_tess.max_potential_tess_factor = variant.max_potential_tess_factor;
+    pso_tess.max_group_vertices = variant.max_group_vertices;
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;
@@ -281,6 +317,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(variant.gs_passthrough);
   h.update(variant.rasterization_disabled);
   h.update(variant.max_potential_tess_factor);
+  h.update(variant.max_group_vertices);
+  h.update(variant.threads_per_patch);
   auto variant_digest = h.final();
   std::string func_name = "ds_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {
@@ -289,10 +327,14 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
     gs_passthrough.type = SM50_SHADER_GS_PASS_THROUGH;
     gs_passthrough.DataEncoded = variant.gs_passthrough;
     gs_passthrough.RasterizationDisabled = variant.rasterization_disabled;
+    gs_passthrough.ProvokingLast = false;
+    gs_passthrough.ComponentOutputs = false;
+    gs_passthrough.index_buffer_format = SM50_INDEX_BUFFER_FORMAT_NONE;
     gs_passthrough.next = &pso_tess;
     pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
     pso_tess.next = common;
     pso_tess.max_potential_tess_factor = variant.max_potential_tess_factor;
+    pso_tess.max_group_vertices = variant.max_group_vertices;
 
     sm50_bitcode_t compile_result = nullptr;
     sm50_error_t sm50_err = nullptr;
@@ -367,6 +409,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   Sha1HashState h;
   h.update(getGlobalShaderFlag());
   h.update(variant.geometry_shader_handle->sha1());
+  h.update(variant.geometry_shader_handle->reflection().GeometryShader.ThreadsPerMeshThreadgroup);
   h.update(variant.index_buffer_format);
   h.update(variant.strip_topology);
   if (variant.input_layout_handle)
@@ -418,6 +461,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
   h.update(getGlobalShaderFlag());
   h.update(variant.vertex_shader_handle->sha1());
   h.update(variant.strip_topology);
+  h.update(shader->reflection().GeometryShader.ThreadsPerMeshThreadgroup);
   auto variant_digest = h.final();
   std::string func_name = "gs_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {

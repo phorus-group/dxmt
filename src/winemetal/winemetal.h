@@ -1229,6 +1229,7 @@ enum WMTRenderCommandType : uint16_t {
   WMTRenderCommandSetBlendFactor,
   WMTRenderCommandSetStencilRef,
   WMTRenderCommandSetDepthStencilState,
+  WMTRenderCommandDXMTProvokingLastDraw,
 };
 
 struct wmtcmd_render_nop {
@@ -1359,6 +1360,18 @@ struct wmtcmd_render_draw {
   enum WMTPrimitiveType primitive_type;
   uint64_t vertex_start;
   uint64_t vertex_count;
+  uint32_t instance_count;
+  uint32_t base_instance;
+};
+
+struct wmtcmd_render_dxmt_provoking_last_draw {
+  enum WMTRenderCommandType type;
+  uint16_t reserved[3];
+  struct WMTMemoryPointer next;
+  obj_handle_t index_buffer;
+  uint64_t index_buffer_offset;
+  uint64_t vertex_count;
+  int32_t first_vertex;
   uint32_t instance_count;
   uint32_t base_instance;
 };
@@ -1512,6 +1525,7 @@ struct wmtcmd_render_dxmt_geometry_draw {
   uint32_t warp_count;
   uint32_t instance_count;
   uint32_t vertex_per_warp;
+  uint32_t threads_per_mesh_threadgroup;
 };
 
 struct wmtcmd_render_dxmt_geometry_draw_indexed {
@@ -1524,6 +1538,7 @@ struct wmtcmd_render_dxmt_geometry_draw_indexed {
   uint32_t warp_count;
   uint32_t instance_count;
   uint32_t vertex_per_warp;
+  uint32_t threads_per_mesh_threadgroup;
 };
 
 struct wmtcmd_render_dxmt_geometry_draw_indirect {
@@ -1536,6 +1551,7 @@ struct wmtcmd_render_dxmt_geometry_draw_indirect {
   obj_handle_t dispatch_args_buffer;
   uint64_t dispatch_args_offset;
   uint32_t vertex_per_warp;
+  uint32_t threads_per_mesh_threadgroup;
 };
 
 struct wmtcmd_render_dxmt_geometry_draw_indexed_indirect {
@@ -1550,6 +1566,7 @@ struct wmtcmd_render_dxmt_geometry_draw_indexed_indirect {
   obj_handle_t dispatch_args_buffer;
   uint64_t dispatch_args_offset;
   uint32_t vertex_per_warp;
+  uint32_t threads_per_mesh_threadgroup;
 };
 
 struct wmtcmd_render_fence_op {

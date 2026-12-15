@@ -5,7 +5,8 @@ namespace dxmt {
 DynamicBuffer::DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags) :
     buffer(buffer),
     flags_(flags),
-    name_(buffer->current()) {}
+    name_(buffer->current()),
+    shares_block_(flags.test(BufferAllocationFlag::SuballocateFromOnePage) && buffer->length() <= DXMT_PAGE_SIZE) {}
 
 void
 DynamicBuffer::incRef() {
@@ -32,10 +33,17 @@ DynamicBuffer::allocate(uint64_t coherent_seq_id) {
     }
     ret = std::move(entry.allocation);
     fifo.pop();
+    if (shares_block_ && ret->blockSize() < block_size_) {
+      ret = nullptr;
+      continue;
+    }
     break;
   }
-  if (!ret.ptr())
-    ret = buffer->allocate(flags_);
+  if (!ret.ptr()) {
+    if (shares_block_ && !fifo.empty())
+      block_size_ = std::min(block_size_ * 2, kLargestBlock);
+    ret = buffer->allocate(flags_, block_size_);
+  }
   return ret;
 }
 

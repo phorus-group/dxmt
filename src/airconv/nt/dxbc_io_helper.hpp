@@ -19,6 +19,7 @@ class IOHelper {
 public:
   IOHelper(llvm::air::AIRBuilder &air, llvm::Function *function, air::AirType &types, io_binding_map &io_legacy);
 
+  llvm::Error InitializeInputWithZero(uint32_t to_reg, uint32_t mask);
   llvm::Error InitializeInput(
       uint32_t FromFunctionArgumentIndex, uint32_t ToRegister, uint32_t Mask, bool InvertWComponent = false
   );
@@ -48,6 +49,8 @@ public:
   llvm::Value *
   PopulateOutput(uint32_t FromRegister, uint32_t Mask, llvm::Value *StructRet, uint32_t AtElement);
 
+  llvm::Value *
+  PopulateOutputComponent(uint32_t from_reg, uint32_t component, llvm::Value *StructRet, uint32_t to_element);
   llvm::Value *
   PopulateOutputFixUnorm(uint32_t FromRegister, uint32_t Mask, llvm::Value *StructRet, uint32_t AtElement);
 

@@ -2783,34 +2783,32 @@ Converter::HullGenerateWorkloadForQuad(
 }
 
 llvm::Value *
-Converter::DomainGetPatchIndex(llvm::Value *WorkloadIndex, llvm::Value *DataPtr) {
+Converter::HullPackWorkloads(
+    llvm::Value *IsFirst, uint32_t MaxVertices, llvm::Value *CountPtr, llvm::Value *DataPtr, llvm::Value *GroupsPtr
+) {
   using namespace llvm;
 
   auto &Context = air.getContext();
   auto Attrs = AttributeList::get(
-      Context, {{2U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
-                {2U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
-                {~0U, Attribute::get(Context, Attribute::AttrKind::NoUnwind)},
-                {~0U, Attribute::get(Context, Attribute::AttrKind::WillReturn)},
-                {~0U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)}}
+      Context, {{~0U, Attribute::get(Context, Attribute::AttrKind::NoUnwind)},
+                {~0U, Attribute::get(Context, Attribute::AttrKind::Convergent)}}
   );
 
-  SmallVector<Value *> Ops;
+  SmallVector<Value *> Ops = {IsFirst, ir.getInt32(MaxVertices), CountPtr, DataPtr, GroupsPtr};
   SmallVector<Type *> Tys;
+  for (auto Op : Ops)
+    Tys.push_back(Op->getType());
 
-  Tys.push_back(WorkloadIndex->getType());
-  Ops.push_back(WorkloadIndex);
-  Tys.push_back(DataPtr->getType());
-  Ops.push_back(DataPtr);
-
-  std::string FnName = "dxmt.get_domain_patch_index";
-  auto Fn = air.getModule()->getOrInsertFunction(FnName, llvm::FunctionType::get(air.getIntTy(), Tys, false), Attrs);
+  auto Fn = air.getModule()->getOrInsertFunction(
+      "dxmt.pack_workloads", llvm::FunctionType::get(air.getIntTy(), Tys, false), Attrs
+  );
   return ir.CreateCall(Fn, Ops);
 }
 
-std::tuple<llvm::Value *, llvm::Value *, llvm::Value *>
+DomainLocation
 Converter::DomainGetLocation(
-    llvm::Value *WorkloadIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, TessellatorPartitioning Partitioning
+    llvm::Value *GroupIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, llvm::Value *GroupsPtr,
+    TessellatorPartitioning Partitioning
 ) {
   using namespace llvm;
 
@@ -2818,20 +2816,17 @@ Converter::DomainGetLocation(
   auto Attrs = AttributeList::get(
       Context, {{3U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
                 {3U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
+                {4U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
+                {4U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
                 {~0U, Attribute::get(Context, Attribute::AttrKind::NoUnwind)},
                 {~0U, Attribute::get(Context, Attribute::AttrKind::WillReturn)},
                 {~0U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)}}
   );
 
-  SmallVector<Value *> Ops;
+  SmallVector<Value *> Ops = {GroupIndex, ThreadIndex, DataPtr, GroupsPtr};
   SmallVector<Type *> Tys;
-
-  Tys.push_back(WorkloadIndex->getType());
-  Ops.push_back(WorkloadIndex);
-  Tys.push_back(ThreadIndex->getType());
-  Ops.push_back(ThreadIndex);
-  Tys.push_back(DataPtr->getType());
-  Ops.push_back(DataPtr);
+  for (auto Op : Ops)
+    Tys.push_back(Op->getType());
 
   std::string FnName = "dxmt.get_domain_location";
   switch (Partitioning) {
@@ -2851,41 +2846,43 @@ Converter::DomainGetLocation(
   auto Fn = air.getModule()->getOrInsertFunction(
       FnName,
       llvm::FunctionType::get(
-          llvm::StructType::create(Context, {air.getFloatTy(2), air.getByteTy(), air.getByteTy()}, ""), Tys, false
+          llvm::StructType::create(
+              Context, {air.getFloatTy(2), air.getByteTy(), air.getByteTy(), air.getIntTy(), air.getIntTy()}, ""
+          ),
+          Tys, false
       ),
       Attrs
   );
   auto Return = ir.CreateCall(Fn, Ops);
   return {
       ir.CreateExtractValue(Return, 0ull), ir.CreateIsNotNull(ir.CreateExtractValue(Return, 1)),
-      ir.CreateIsNotNull(ir.CreateExtractValue(Return, 2))
+      ir.CreateIsNotNull(ir.CreateExtractValue(Return, 2)), ir.CreateExtractValue(Return, 3),
+      ir.CreateExtractValue(Return, 4)
   };
 }
 
 void
 Converter::DomainGeneratePrimitives(
-    llvm::Value *WorkloadIndex, llvm::Value *DataPtr, TessellatorOutputPrimitive Primitive
+    llvm::Value *GroupIndex, llvm::Value *ThreadIndex, llvm::Value *DataPtr, llvm::Value *GroupsPtr,
+    TessellatorOutputPrimitive Primitive
 ) {
   using namespace llvm;
 
   auto &Context = air.getContext();
   auto Attrs = AttributeList::get(
-      Context, {{2U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
-                {2U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
+      Context, {{3U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
                 {3U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
+                {4U, Attribute::get(Context, Attribute::AttrKind::ReadOnly)},
+                {4U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
+                {5U, Attribute::get(Context, Attribute::AttrKind::NoCapture)},
                 {~0U, Attribute::get(Context, Attribute::AttrKind::NoUnwind)},
                 {~0U, Attribute::get(Context, Attribute::AttrKind::WillReturn)}}
   );
 
-  SmallVector<Value *> Ops;
+  SmallVector<Value *> Ops = {GroupIndex, ThreadIndex, DataPtr, GroupsPtr, air.getMeshHandle()};
   SmallVector<Type *> Tys;
-
-  Tys.push_back(WorkloadIndex->getType());
-  Ops.push_back(WorkloadIndex);
-  Tys.push_back(DataPtr->getType());
-  Ops.push_back(DataPtr);
-  Tys.push_back(air.getMeshHandleType());
-  Ops.push_back(air.getMeshHandle());
+  for (auto Op : Ops)
+    Tys.push_back(Op->getType());
 
   std::string FnName = "dxmt.domain_generate_primitives";
   switch (Primitive) {

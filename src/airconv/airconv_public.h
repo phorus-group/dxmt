@@ -5,7 +5,7 @@
 #ifndef __AIRCONV_H
 #define __AIRCONV_H
 
-#define AIRCONV_VERSION 32
+#define AIRCONV_VERSION 33
 
 #ifdef __cplusplus
 #include <string>
@@ -88,15 +88,33 @@ struct MTL_GEOMETRY_SHADER_REFLECTION {
     uint32_t GSPassThrough;
   };
   uint32_t Primitive;
+  uint32_t PassThrough;
+  uint32_t FlatRegisters;
+  uint32_t ProvokingLast;
+  uint32_t ThreadsPerMeshThreadgroup;
 };
 
 struct MTL_POST_TESSELLATOR_REFLECTION {
   uint32_t MaxPotentialTessFactor;
+  uint32_t MaxGroupVertices;
 };
 
 struct MTL_PIXEL_SHADER_REFLECTION {
   uint32_t ValidRenderTargets;
   uint32_t HasCoverageOutput;
+  uint32_t InterpolatedRegisters;
+};
+
+enum SM50_COMPONENT_TYPE {
+  SM50_COMPONENT_NONE = 0,
+  SM50_COMPONENT_FLOAT = 1,
+  SM50_COMPONENT_UINT = 2,
+  SM50_COMPONENT_INT = 3,
+};
+
+struct SM50_REGISTER_COMPONENTS {
+  uint8_t Types[32][4];
+  uint8_t FirstComponents[32][4];
 };
 
 struct MTL_SHADER_REFLECTION {
@@ -122,7 +140,10 @@ struct MTL_SHADER_REFLECTION {
   uint64_t SRVSlotMaskLo;
   uint32_t NumOutputElement;
   uint32_t ThreadsPerPatch;
+  uint32_t ThreadsPerPatchLowFactor;
   uint32_t ArgumentTableQwords;
+  struct SM50_REGISTER_COMPONENTS Inputs;
+  struct SM50_REGISTER_COMPONENTS Outputs;
 };
 
 #if defined(__LP64__) || defined(_WIN64)
@@ -204,6 +225,8 @@ enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE {
   SM50_SHADER_PSO_TESSELLATOR = 7,
   SM50_SHADER_ROOT_SIGNATURE = 8,
   SM50_SHADER_ROOT_SIGNATURE2 = 9,
+  SM50_SHADER_FIND_CONSTANT_CONDITIONS = 10,
+  SM50_SHADER_FIX_CONSTANT_CONDITIONS = 11,
   SM50_SHADER_ARGUMENT_TYPE_MAX = 0xffffffff,
 };
 
@@ -255,6 +278,26 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA {
   uint32_t unorm_output_reg_mask;
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
+  bool component_inputs;
+  bool has_provided_inputs;
+  struct SM50_REGISTER_COMPONENTS provided_inputs;
+};
+
+#define SM50_CONSTANT_CONDITION_NUMBER 0xffffffff
+
+struct SM50_CONSTANT_CONDITION {
+  uint32_t Predicate;
+  uint32_t Buffer[2];
+  uint32_t Value[2];
+  uint32_t IsTrue;
+};
+
+struct SM50_SHADER_CONSTANT_CONDITIONS_DATA {
+  void *next;
+  enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+  uint32_t num_conditions;
+  struct SM50_CONSTANT_CONDITION *conditions;
+  uint32_t *num_found;
 };
 
 struct SM50_IA_INPUT_ELEMENT {
@@ -291,6 +334,9 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA {
     uint32_t DataEncoded;
   };
   bool RasterizationDisabled;
+  bool ProvokingLast;
+  bool ComponentOutputs;
+  enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 
 struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA {
@@ -299,10 +345,13 @@ struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA {
   bool strip_topology;
 };
 
+static const uint32_t SM50_LOW_TESS_FACTOR = 8;
+
 struct SM50_SHADER_PSO_TESSELLATOR_DATA {
   void *next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
 };
 
 struct SM50_SHADER_ROOT_SIGNATURE_DATA {

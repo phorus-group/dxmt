@@ -218,6 +218,47 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
   BasicBlock *entry, context &ctx, llvm::BasicBlock *return_bb
 );
 
+constexpr air::MSLScalerOrVectorType to_msl_component_type(RegisterComponentType type) {
+  switch (type) {
+  case RegisterComponentType::Uint:
+    return air::msl_uint;
+  case RegisterComponentType::Int:
+    return air::msl_int;
+  default:
+    return air::msl_float;
+  }
+}
+
+constexpr SM50_COMPONENT_TYPE to_component_type(RegisterComponentType type) {
+  switch (type) {
+  case RegisterComponentType::Uint:
+    return SM50_COMPONENT_UINT;
+  case RegisterComponentType::Int:
+    return SM50_COMPONENT_INT;
+  default:
+    return SM50_COMPONENT_FLOAT;
+  }
+}
+
+constexpr RegisterComponentType to_register_component_type(uint32_t type) {
+  switch (type) {
+  case SM50_COMPONENT_UINT:
+    return RegisterComponentType::Uint;
+  case SM50_COMPONENT_INT:
+    return RegisterComponentType::Int;
+  default:
+    return RegisterComponentType::Float;
+  }
+}
+
+inline std::string register_attribute_name(uint32_t reg, uint32_t first_component) {
+  return "reg" + std::to_string(reg) + "_" + std::to_string(first_component);
+}
+
+inline std::string component_attribute_name(uint32_t reg, uint32_t component) {
+  return "reg" + std::to_string(reg) + "c" + std::to_string(component);
+}
+
 constexpr air::MSLScalerOrVectorType to_msl_type(RegisterComponentType type) {
   switch (type) {
   default:
@@ -255,6 +296,8 @@ struct SignatureContext {
   bool dual_source_blending;
   bool disable_depth_output;
   bool skip_vertex_output;
+  bool component_inputs;
+  const SM50_REGISTER_COMPONENTS *provided_inputs;
   uint32_t pull_mode_reg_mask;
   uint32_t unorm_output_reg_mask;
   uint32_t pso_sample_mask;
@@ -272,6 +315,8 @@ struct SignatureContext {
       dual_source_blending(false),
       disable_depth_output(false),
       skip_vertex_output(false),
+      component_inputs(false),
+      provided_inputs(nullptr),
       pull_mode_reg_mask(0),
       unorm_output_reg_mask(0),
       pso_sample_mask(0xffffffff) {
@@ -316,7 +361,7 @@ public:
   }
 
   std::string consistentAttributeName() const {
-    return "reg" + std::to_string(register_) + "_" + std::to_string(std::countr_zero(mask_ & 0xFu));
+    return register_attribute_name(register_, std::countr_zero(mask_ & 0xFu));
   }
 
   uint32_t stream() const { return stream_; }
@@ -358,6 +403,8 @@ public:
   uint32_t max_input_register = 0;
   uint32_t max_output_register = 0;
   uint32_t pso_valid_output_reg_mask = 0;
+  uint32_t ps_interpolated_input_mask = 0;
+  SM50_REGISTER_COMPONENTS input_components = {};
   uint32_t max_patch_constant_output_register = 0;
   std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection_cbuffer;
   std::vector<MTL_SM50_SHADER_ARGUMENT> args_reflection;
@@ -370,6 +417,7 @@ public:
   microsoft::D3D11_SB_TESSELLATOR_DOMAIN tessellation_domain = {};
   std::vector<PatchConstantScalarInfo> patch_constant_scalars;
   uint32_t hull_maximum_threads_per_patch = 0;
+  uint32_t hull_threads_per_patch_low_factor = 0;
   std::vector<ScalarInfo> clip_distance_scalars;
   std::vector<ScalarInfo> cull_distance_scalars;
   microsoft::D3D10_SB_PRIMITIVE gs_input_primitive = {};
@@ -384,6 +432,8 @@ public:
     return bbs.front().get();
   }
 };
+
+uint32_t get_geometry_threads_per_mesh_threadgroup(const SM50ShaderInternal *geometry_shader);
 
 class SM50ErrorInternal {
 public:
@@ -414,6 +464,10 @@ uint32_t next_pow2(uint32_t x);
 size_t estimate_payload_size(SM50ShaderInternal *pHullStage, float factor, uint32_t patch_per_group);
 
 size_t estimate_mesh_size(SM50ShaderInternal *pDomainStage, uint32_t max_potential_factor_int);
+
+uint32_t get_max_group_vertices(SM50ShaderInternal *pDomainStage);
+
+uint32_t get_threads_per_patch_low_factor(SM50ShaderInternal *pHullStage);
 
 std::unique_ptr<BindingMap> setup_binding_table2(
     const ShaderInfo *shader_info, air::FunctionSignatureBuilder &func_signature, llvm::Module &module,

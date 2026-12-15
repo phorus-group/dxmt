@@ -152,6 +152,13 @@ _MTLCommandBuffer_encodeSignalEvent(void *obj) {
   return STATUS_SUCCESS;
 }
 
+static MTLResourceOptions
+host_options(enum WMTResourceOptions options) {
+  if (TARGET_CPU_ARM64)
+    return (MTLResourceOptions)options & ~MTLResourceCPUCacheModeWriteCombined;
+  return (MTLResourceOptions)options;
+}
+
 static NTSTATUS
 _MTLDevice_newBuffer(void *obj) {
   struct unixcall_mtldevice_newbuffer *params = obj;
@@ -161,10 +168,10 @@ _MTLDevice_newBuffer(void *obj) {
   if (info->memory.ptr) {
     buffer = [device newBufferWithBytesNoCopy:info->memory.ptr
                                        length:info->length
-                                      options:(enum MTLResourceOptions)info->options
+                                      options:host_options(info->options)
                                   deallocator:NULL];
   } else {
-    buffer = [device newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [device newBufferWithLength:info->length options:host_options(info->options)];
     info->memory.ptr = [buffer storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
   }
   params->ret = (obj_handle_t)buffer;
@@ -249,7 +256,7 @@ fill_texture_descriptor(MTLTextureDescriptor *desc, struct WMTTextureInfo *info)
   desc.mipmapLevelCount = info->mipmap_level_count;
   desc.sampleCount = info->sample_count;
   desc.usage = (MTLTextureUsage)info->usage;
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = host_options(info->options);
 };
 
 void
@@ -401,15 +408,15 @@ _MTLDevice_newComputePipelineState(void *obj) {
 static NTSTATUS
 _MTLCommandBuffer_blitCommandEncoder(void *obj) {
   struct unixcall_generic_obj_obj_ret *params = obj;
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle blitCommandEncoder] retain];
   return STATUS_SUCCESS;
 }
 
 static NTSTATUS
 _MTLCommandBuffer_computeCommandEncoder(void *obj) {
   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle
-      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle
+      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial] retain];
   return STATUS_SUCCESS;
 }
 
@@ -466,7 +473,7 @@ _MTLCommandBuffer_renderCommandEncoder(void *obj) {
     descriptor.tileHeight = info->tile_height;
   }
 
-  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
+  params->ret = (obj_handle_t)[[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor] retain];
 
   [descriptor release];
   return STATUS_SUCCESS;
@@ -476,6 +483,7 @@ static NTSTATUS
 _MTLCommandEncoder_endEncoding(void *obj) {
   struct unixcall_generic_obj_noret *params = obj;
   [(id<MTLCommandEncoder>)params->handle endEncoding];
+  [(id<MTLCommandEncoder>)params->handle release];
   return STATUS_SUCCESS;
 }
 
@@ -1030,6 +1038,22 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
                         baseInstance:body->base_instance];
       break;
     }
+    case WMTRenderCommandDXMTProvokingLastDraw: {
+      struct wmtcmd_render_dxmt_provoking_last_draw *body = (struct wmtcmd_render_dxmt_provoking_last_draw *)next;
+      if (body->index_buffer)
+        [encoder setVertexBuffer:(id<MTLBuffer>)body->index_buffer
+                          offset:body->index_buffer_offset
+                         atIndex:SM50_BINDING_INDEX_INDEX_BUFFER];
+      [encoder setVertexBytes:&body->first_vertex
+                       length:sizeof(body->first_vertex)
+                      atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                  vertexStart:0
+                  vertexCount:body->vertex_count
+                instanceCount:body->instance_count
+                 baseInstance:body->base_instance];
+      break;
+    }
     case WMTRenderCommandDrawIndirect: {
       struct wmtcmd_render_draw_indirect *body = (struct wmtcmd_render_draw_indirect *)next;
       [encoder drawPrimitives:(MTLPrimitiveType)body->primitive_type
@@ -1092,7 +1116,7 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       [encoder setObjectBufferOffset:body->draw_arguments_offset atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
       [encoder drawMeshThreadgroups:MTLSizeMake(body->warp_count, body->instance_count, 1)
           threadsPerObjectThreadgroup:MTLSizeMake(body->vertex_per_warp, 1, 1)
-            threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+            threadsPerMeshThreadgroup:MTLSizeMake(body->threads_per_mesh_threadgroup, 1, 1)];
       break;
     }
     case WMTRenderCommandDXMTGeometryDrawIndexed: {
@@ -1103,7 +1127,7 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       [encoder setObjectBufferOffset:body->draw_arguments_offset atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
       [encoder drawMeshThreadgroups:MTLSizeMake(body->warp_count, body->instance_count, 1)
           threadsPerObjectThreadgroup:MTLSizeMake(body->vertex_per_warp, 1, 1)
-            threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+            threadsPerMeshThreadgroup:MTLSizeMake(body->threads_per_mesh_threadgroup, 1, 1)];
       break;
     }
     case WMTRenderCommandDXMTGeometryDrawIndirect: {
@@ -1114,7 +1138,7 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       [encoder drawMeshThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)body->dispatch_args_buffer
                                  indirectBufferOffset:body->dispatch_args_offset
                           threadsPerObjectThreadgroup:MTLSizeMake(body->vertex_per_warp, 1, 1)
-                            threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+                            threadsPerMeshThreadgroup:MTLSizeMake(body->threads_per_mesh_threadgroup, 1, 1)];
       [encoder setObjectBuffer:(id<MTLBuffer>)body->imm_draw_arguments
                         offset:0
                        atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
@@ -1132,7 +1156,7 @@ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
       [encoder drawMeshThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)body->dispatch_args_buffer
                                  indirectBufferOffset:body->dispatch_args_offset
                           threadsPerObjectThreadgroup:MTLSizeMake(body->vertex_per_warp, 1, 1)
-                            threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+                            threadsPerMeshThreadgroup:MTLSizeMake(body->threads_per_mesh_threadgroup, 1, 1)];
       [encoder setObjectBuffer:(id<MTLBuffer>)body->imm_draw_arguments
                         offset:0
                        atIndex:SM50_BINDING_INDEX_DRAW_ARGUMENTS];
@@ -1924,6 +1948,17 @@ struct SM50_SHADER_PSO_PIXEL_SHADER_DATA32 {
   uint32_t unorm_output_reg_mask;
   /** MTLPixelFormat */
   uint32_t pixel_formats[8];
+  bool component_inputs;
+  bool has_provided_inputs;
+  struct SM50_REGISTER_COMPONENTS provided_inputs;
+};
+
+struct SM50_SHADER_CONSTANT_CONDITIONS_DATA32 {
+  uint32_t next;
+  enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+  uint32_t num_conditions;
+  uint32_t conditions;
+  uint32_t num_found;
 };
 
 struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
@@ -1934,6 +1969,9 @@ struct SM50_SHADER_GS_PASS_THROUGH_DATA32 {
     uint32_t DataEncoded;
   };
   bool RasterizationDisabled;
+  bool ProvokingLast;
+  bool ComponentOutputs;
+  enum SM50_INDEX_BUFFER_FORMAT index_buffer_format;
 };
 
 struct SM50_SHADER_PSO_GEOMETRY_SHADER_DATA32 {
@@ -1946,6 +1984,7 @@ struct SM50_SHADER_PSO_TESSELLATOR_DATA32 {
   uint32_t next;
   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
 };
 
 struct SM50_SHADER_ROOT_SIGNATURE_DATA32 {
@@ -2006,6 +2045,22 @@ sm50_compilation_argument32_convert(
       data->sample_mask = src->sample_mask;
       data->dual_source_blending = src->dual_source_blending;
       memcpy(data->pixel_formats, src->pixel_formats, sizeof(data->pixel_formats));
+      data->component_inputs = src->component_inputs;
+      data->has_provided_inputs = src->has_provided_inputs;
+      data->provided_inputs = src->provided_inputs;
+      break;
+    }
+    case SM50_SHADER_FIND_CONSTANT_CONDITIONS:
+    case SM50_SHADER_FIX_CONSTANT_CONDITIONS: {
+      struct SM50_SHADER_CONSTANT_CONDITIONS_DATA32 *src = (void *)args32;
+      struct SM50_SHADER_CONSTANT_CONDITIONS_DATA *data = malloc(sizeof(struct SM50_SHADER_CONSTANT_CONDITIONS_DATA));
+      last_arg->next = data;
+      last_arg = (void *)data;
+      last_arg->next = NULL;
+      data->type = src->type;
+      data->num_conditions = src->num_conditions;
+      data->conditions = UInt32ToPtr(src->conditions);
+      data->num_found = UInt32ToPtr(src->num_found);
       break;
     }
     case SM50_SHADER_IA_INPUT_LAYOUT: {
@@ -2030,6 +2085,9 @@ sm50_compilation_argument32_convert(
       data->type = src->type;
       data->Data = src->Data;
       data->RasterizationDisabled = src->RasterizationDisabled;
+      data->ProvokingLast = src->ProvokingLast;
+      data->ComponentOutputs = src->ComponentOutputs;
+      data->index_buffer_format = src->index_buffer_format;
       break;
     }
     case SM50_SHADER_PSO_GEOMETRY_SHADER: {
@@ -2050,6 +2108,7 @@ sm50_compilation_argument32_convert(
       last_arg->next = NULL;
       data->type = src->type;
       data->max_potential_tess_factor = src->max_potential_tess_factor;
+      data->max_group_vertices = src->max_group_vertices;
       break;
     }
     case SM50_SHADER_ROOT_SIGNATURE:
@@ -2882,7 +2941,7 @@ _MTLCommandBuffer_blitCommandEncoderWithSampleBuffers(void *obj) {
     desc.endOfEncoderSampleIndex = attachments[i].end_of_encoder_sample_index;
   }
 
-  params->ret = (obj_handle_t)[cmdbuf blitCommandEncoderWithDescriptor:blit_desc];
+  params->ret = (obj_handle_t)[[cmdbuf blitCommandEncoderWithDescriptor:blit_desc] retain];
 
   [blit_desc release];
   return STATUS_SUCCESS;
@@ -3021,7 +3080,7 @@ _MTLDevice_newHeap(void *obj) {
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   struct WMTHeapInfo const *info = params->info.ptr;
   MTLHeapDescriptor *desc = [[MTLHeapDescriptor alloc] init];
-  desc.resourceOptions = (MTLResourceOptions)info->options;
+  desc.resourceOptions = host_options(info->options);
   desc.sparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
   desc.type = (MTLHeapType)info->type;
   desc.size = info->size;
@@ -3037,7 +3096,7 @@ _MTLDevice_heapBufferSizeAndAlign(void *obj) {
   struct unixcall_mtldevice_heapbuffersizeandalign *params = obj;
   id<MTLDevice> device = (id<MTLDevice>)params->device;
   MTLSizeAndAlign ret =
-      [device heapBufferSizeAndAlignWithLength:params->length options:(MTLResourceOptions)params->options];
+      [device heapBufferSizeAndAlignWithLength:params->length options:host_options(params->options)];
   params->ret_size = ret.size;
   params->ret_align = ret.align;
   return STATUS_SUCCESS;
@@ -3064,10 +3123,10 @@ _MTLHeap_newBuffer(void *obj) {
   struct WMTBufferInfo *info = params->info.ptr;
   id<MTLBuffer> buffer;
   if (~params->offset == 0)
-    buffer = [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options];
+    buffer = [heap newBufferWithLength:info->length options:host_options(info->options)];
   else
     buffer =
-        [heap newBufferWithLength:info->length options:(enum MTLResourceOptions)info->options offset:params->offset];
+        [heap newBufferWithLength:info->length options:host_options(info->options) offset:params->offset];
   info->memory.ptr = [heap storageMode] == MTLStorageModePrivate ? NULL : [buffer contents];
 
   params->ret = (obj_handle_t)buffer;
@@ -3133,7 +3192,7 @@ _MTLDevice_newIndirectCommandBuffer(void *obj) {
   id<MTLIndirectCommandBuffer> icb =
       [device newIndirectCommandBufferWithDescriptor:desc
                                      maxCommandCount:params->max_count
-                                             options:(MTLResourceOptions)params->options];
+                                             options:host_options(params->options)];
   params->ret = (obj_handle_t)icb;
   info->gpu_resource_id = [icb gpuResourceID]._impl;
   [desc release];

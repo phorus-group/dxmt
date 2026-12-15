@@ -43,6 +43,8 @@ namespace dxmt {
 
 constexpr size_t kCommandChunkCPUHeapSize = 0x400000;
 constexpr size_t kCommandChunkGPUHeapSize = 0x400000;
+constexpr unsigned kMaxJoinedEncoders = 96;
+constexpr int kMaxPassContinuations = 8;
 constexpr size_t kEncodingContextCPUHeapSize = 0x100000;
 constexpr size_t kEncodingContextCPUHeapLifetime = 600;
 
@@ -343,7 +345,7 @@ public:
     retainAllocation(allocation);
     if (allocation->flags().test(BufferAllocationFlag::GpuReadonly))
       return;
-    auto &tracker = allocation->fenceTrackers[allocation->currentSuballocation()];
+    auto &tracker = allocation->fenceTrackers[0];
     track<stage>(tracker, flags);
   }
 
@@ -695,6 +697,8 @@ public:
   EncoderData *startComputePass(uint64_t argument_buffer_size);
   EncoderData *startBlitPass();
 
+  void countSceneDraws(RenderEncoderData *encoder);
+
   void endPass();
 
   constexpr EncoderData *
@@ -779,6 +783,21 @@ public:
 
   void
   $$setEncodingContext(uint64_t seq_id, uint64_t frame_id);
+
+  void
+  $$resetEncodingHeap();
+
+  bool
+  expectsPassToContinue(bool inside_pass) const {
+    return inside_pass && pass_continuations_ > 0 && encoder_count_ < kMaxJoinedEncoders && pending_queries_.empty();
+  }
+
+  void trackPassContinuation(const EncoderData *chunk_head, bool inside_pass);
+
+  const EncoderData *
+  lastEncoder() const {
+    return encoder_last;
+  }
 
   void bumpVisibilityResultOffset();
   void beginVisibilityResultQuery(Rc<VisibilityResultQuery> &&query);
@@ -882,6 +901,17 @@ private:
   EncoderData *encoder_last = &encoder_head;
   EncoderData *encoder_current = nullptr;
   unsigned encoder_count_ = 0;
+
+  struct PassTargets {
+    const void *colors[8] = {};
+    const void *depth = nullptr;
+    const void *stencil = nullptr;
+    bool operator==(const PassTargets &) const = default;
+  };
+
+  PassTargets last_targets_;
+  bool last_inside_pass_ = false;
+  int pass_continuations_ = 0;
   
   uint64_t encoder_id_ = kParityLane; // actually important to not start from 0
   std::array<WMT::Reference<WMT::Fence>, kParityLane> fence_pool_;

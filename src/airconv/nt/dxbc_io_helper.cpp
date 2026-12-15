@@ -122,6 +122,13 @@ IOHelper::StoreAtVec4ArrayMasked(llvm::Value *array, llvm::Value *index, llvm::V
 };
 
 llvm::Error
+IOHelper::InitializeInputWithZero(uint32_t to_reg, uint32_t mask) {
+  return StoreAtVec4ArrayMasked(
+      io.input.ptr_int4, air.getInt(to_reg), llvm::ConstantAggregateZero::get(air.getIntTy(4)), mask
+  );
+}
+
+llvm::Error
 IOHelper::InitializeInput(uint32_t with_fnarg_at, uint32_t to_reg, uint32_t mask, bool fix_w_component) {
   llvm::Value *arg = function->getArg(with_fnarg_at);
 
@@ -326,6 +333,14 @@ IOHelper::PopulateOutput(uint32_t from_reg, uint32_t mask, llvm::Value *StructRe
   auto desired_type = function->getReturnType()->getStructElementType(to_element);
   auto value = ToDesiredTypeFromIntVec4(LoadFromArrayAt(io.output.ptr_int4, air.getInt(from_reg)), desired_type, mask);
   return ir.CreateInsertValue(StructRet, value, {to_element});
+}
+
+llvm::Value *
+IOHelper::PopulateOutputComponent(uint32_t from_reg, uint32_t component, llvm::Value *StructRet, uint32_t to_element) {
+  auto value = ir.CreateExtractElement(LoadFromArrayAt(io.output.ptr_int4, air.getInt(from_reg)), component);
+  return ir.CreateInsertValue(
+      StructRet, ir.CreateBitCast(value, function->getReturnType()->getStructElementType(to_element)), {to_element}
+  );
 }
 
 llvm::Value *

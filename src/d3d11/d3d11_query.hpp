@@ -120,6 +120,7 @@ constexpr size_t kEventStallThreshold = 64;
 struct MTLD3D11EventQuery : public ID3D11Query1 {
   virtual void Issue(uint64_t current_seq_id) = 0;
   virtual EventState CheckEventState(uint64_t coherent_seq_id) = 0;
+  virtual uint64_t SignaledAt() const = 0;
 };
 
 template <typename DataType>
@@ -135,6 +136,8 @@ public:
     should_be_signaled_at = current_seq_id;
     stall_counter = 0;
   }
+
+  uint64_t SignaledAt() const override { return should_be_signaled_at; }
 
   EventState CheckEventState(uint64_t coherent_seq_id) override {
     if (state == QueryState::Undefined)

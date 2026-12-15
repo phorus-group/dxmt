@@ -574,6 +574,8 @@ public:
       std::string ps_name = "ps_main" + sha1.string().substr(0, 8);
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
+      data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
@@ -870,6 +872,8 @@ public:
       std::string ps_name = "ps_main" + sha1.string().substr(0, 8);
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
+      data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
@@ -1042,6 +1046,9 @@ public:
         pso_tess.type = SM50_SHADER_PSO_TESSELLATOR;
         pso_tess.next = &rootsig;
         pso_tess.max_potential_tess_factor = max_potential_factor;
+        pso_tess.max_group_vertices = ref_ds.PostTessellator.MaxGroupVertices;
+        tess_threads_per_patch =
+            max_potential_factor <= SM50_LOW_TESS_FACTOR ? ref_hs.ThreadsPerPatchLowFactor : ref_hs.ThreadsPerPatch;
 
         {
           SM50ShaderBitcode vshs_bitcode;
@@ -1103,6 +1110,8 @@ public:
       std::string ps_name = "ps_main" + sha1.string().substr(0, 8);
 
       SM50_SHADER_PSO_PIXEL_SHADER_DATA data_ps;
+      data_ps.component_inputs = false;
+      data_ps.has_provided_inputs = false;
       data_ps.dual_source_blending = dual_source_blending;
       data_ps.disable_depth_output = false;
       data_ps.unorm_output_reg_mask = 0;
@@ -1157,7 +1166,6 @@ public:
     InitializeRasterizerState(pDesc);
 
     is_tess = 1;
-    tess_threads_per_patch = ref_hs.ThreadsPerPatch;
 
     return S_OK;
   }

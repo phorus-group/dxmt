@@ -1,17 +1,18 @@
 #!/bin/bash
-# Downloads the release file that .github/build-inputs.json names under <name>, checks its SHA-256
-# and unpacks it into <folder>. For toolchain the file is the manifest of a toolchain release: each
-# piece it lists is downloaded from the folder of the manifest, checked against the SHA-256 of the
-# manifest and unpacked into <folder>, and the manifest is copied to <folder>/toolchain.json.
+# Downloads the file that .github/build-inputs.json names under <name> of $ARCH, x86_64 by default,
+# checks its SHA-256 and unpacks it into <folder>. For toolchain it is a toolchain release manifest:
+# each piece it lists is downloaded from the folder of the manifest, checked against the SHA-256 of
+# the manifest and unpacked into <folder>, and the manifest is copied to <folder>/toolchain.json.
 #   fetch-input.sh <name> <folder>
 set -euo pipefail
 
 name="$1" dest="$2"
+ARCH="${ARCH:-x86_64}"
 inputs="$(dirname "$0")/../build-inputs.json"
-url="$(jq -r --arg name "$name" '.[$name].url // empty' "$inputs")"
-sha="$(jq -r --arg name "$name" '.[$name].sha256 // empty' "$inputs")"
+url="$(jq -r --arg arch "$ARCH" --arg name "$name" '.[$arch][$name].url // empty' "$inputs")"
+sha="$(jq -r --arg arch "$ARCH" --arg name "$name" '.[$arch][$name].sha256 // empty' "$inputs")"
 if [ -z "$url" ] || [ -z "$sha" ]; then
-  echo "error: $inputs has no url and sha256 for $name" >&2
+  echo "error: $inputs has no url and sha256 for $name of $ARCH" >&2
   exit 1
 fi
 

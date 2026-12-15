@@ -8,6 +8,7 @@
 #include "llvm/Support/AtomicOrdering.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <utility>
@@ -96,6 +97,19 @@ get_vertex_primitive_count_in_warp(D3D10_SB_PRIMITIVE primitive, bool strip) {
   return {0, 0, 0};
 }
 
+uint32_t
+get_geometry_threads_per_mesh_threadgroup(const SM50ShaderInternal *geometry_shader) {
+  constexpr uint32_t kMaxThreads = 32;
+  constexpr uint32_t kMaxMeshVertices = 256;
+  constexpr uint32_t kMaxMeshBytes = 16384;
+  if (geometry_shader->gs_output_topology != microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP ||
+      !geometry_shader->gs_max_vertex_output)
+    return 1;
+  auto vertices = geometry_shader->gs_max_vertex_output;
+  auto bytes = vertices * (geometry_shader->max_output_register + 2) * 16;
+  return std::clamp(std::min(kMaxMeshVertices / vertices, kMaxMeshBytes / bytes), 1u, kMaxThreads);
+}
+
 llvm::Error
 convert_dxbc_geometry_shader(
     SM50ShaderInternal *pShaderInternal, const char *name, SM50ShaderInternal *pVertexStage, llvm::LLVMContext &context,
@@ -160,8 +174,12 @@ convert_dxbc_geometry_shader(
 
   uint32_t payload_idx = func_signature.DefineInput(air::InputPayload{.size = 16256});
   // it's intended to declare a bit more max primitive count
-  auto mesh_idx = func_signature.DefineInput(air::InputMesh{(uint32_t)max_vertex_out, (uint32_t)max_vertex_out, topology});
+  auto threads = get_geometry_threads_per_mesh_threadgroup(pShaderInternal);
+  auto mesh_idx = func_signature.DefineInput(
+      air::InputMesh{(uint32_t)max_vertex_out * threads, (uint32_t)max_vertex_out * threads, topology}
+  );
   uint32_t tg_in_grid_idx = func_signature.DefineInput(air::InputThreadgroupPositionInGrid{});
+  uint32_t thread_idx = threads > 1 ? func_signature.DefineInput(air::InputThreadIndexInThreadgroup{}) : ~0u;
 
   if (pShaderInternal->clip_distance_scalars.size() > 0) {
     func_signature.DefineMeshVertexOutput(
@@ -188,8 +206,15 @@ convert_dxbc_geometry_shader(
   auto [warp_vertex_count, warp_primitive_count, vertex_per_primitive] =
       get_vertex_primitive_count_in_warp(pShaderInternal->gs_input_primitive, is_strip);
   auto tg_position_in_grid = function->getArg(tg_in_grid_idx);
-  auto primitive_id_in_warp = builder.CreateExtractElement(tg_position_in_grid, (uint32_t)0);
-  resource_map.gs_instance_id = builder.CreateExtractElement(tg_position_in_grid, (uint32_t)1);
+  auto thread_id = threads > 1 ? (llvm::Value *)function->getArg(thread_idx) : builder.getInt32(0);
+  auto run_id = builder.CreateAdd(
+      builder.CreateMul(builder.CreateExtractElement(tg_position_in_grid, (uint32_t)0), builder.getInt32(threads)),
+      thread_id
+  );
+  auto instance_count = builder.getInt32(std::max(pShaderInternal->gs_instance_count, 1u));
+  auto primitive_id_in_warp = builder.CreateUDiv(run_id, instance_count);
+  resource_map.gs_instance_id = builder.CreateURem(run_id, instance_count);
+  auto first_slot = builder.CreateMul(thread_id, builder.getInt32(max_vertex_out));
 
   auto const zero_const = builder.getInt32(0);
   auto const one_const = builder.getInt32(1);
@@ -197,9 +222,9 @@ convert_dxbc_geometry_shader(
   auto next_write_vertex = builder.CreateAlloca(types._int, nullptr, "next_write_vertex");
   builder.CreateStore(zero_const, next_write_vertex);
   auto vertex_offset = builder.CreateAlloca(types._int, nullptr, "vertex_offset");
-  builder.CreateStore(zero_const, vertex_offset);
+  builder.CreateStore(first_slot, vertex_offset);
   auto primitive_count = builder.CreateAlloca(types._int, nullptr, "primitive_count");
-  builder.CreateStore(zero_const, primitive_count);
+  builder.CreateStore(first_slot, primitive_count);
 
   auto mesh_ptr = function->getArg(mesh_idx);
 
@@ -330,6 +355,20 @@ convert_dxbc_geometry_shader(
     };
   }
 
+  auto emitted_vertices = builder.CreateAlloca(types._int, nullptr, "emitted_vertices");
+  builder.CreateStore(zero_const, emitted_vertices);
+  resource_map.call_emit = [&, emit = std::move(resource_map.call_emit)]() {
+    auto emitted = builder.CreateLoad(types._int, emitted_vertices);
+    auto allowed = llvm::BasicBlock::Create(context, "emit_vertex", function);
+    auto after = llvm::BasicBlock::Create(context, "after_emit", function);
+    builder.CreateCondBr(builder.CreateICmpULT(emitted, builder.getInt32(max_vertex_out)), allowed, after);
+    builder.SetInsertPoint(allowed);
+    emit();
+    builder.CreateStore(builder.CreateAdd(emitted, one_const), emitted_vertices);
+    builder.CreateBr(after);
+    builder.SetInsertPoint(after);
+  };
+
   auto payload = function->getArg(payload_idx);
   auto valid_primitive_mask =
       builder.CreateLoad(types._int, builder.CreateConstInBoundsGEP1_32(types._int, payload, 1));
@@ -359,8 +398,15 @@ convert_dxbc_geometry_shader(
   setup_immediate_constant_buffer(shader_info, resource_map, types, module, builder);
 
   builder.CreateCondBr(
-      builder.CreateICmpNE(
-          builder.CreateAnd(valid_primitive_mask, builder.CreateShl(one_const, primitive_id_in_warp)), zero_const
+      builder.CreateAnd(
+          builder.CreateICmpULT(primitive_id_in_warp, builder.getInt32(warp_primitive_count)),
+          builder.CreateICmpNE(
+              builder.CreateAnd(
+                  valid_primitive_mask,
+                  builder.CreateShl(one_const, builder.CreateAnd(primitive_id_in_warp, builder.getInt32(31)))
+              ),
+              zero_const
+          )
       ),
       active_, epilogue_bb
   );
@@ -508,8 +554,27 @@ convert_dxbc_geometry_shader(
   resource_map.call_cut();
   if (topology == air::MeshOutputTopology::Point)
     air.CreateSetMeshPrimitiveCount(builder.CreateLoad(types._int, next_write_vertex));
-  else
+  else if (threads == 1)
     air.CreateSetMeshPrimitiveCount(builder.CreateLoad(types._int, primitive_count));
+  else {
+    auto end = builder.CreateAdd(first_slot, builder.getInt32(max_vertex_out));
+    auto unused = llvm::BasicBlock::Create(context, "unused_primitives", function);
+    auto close = llvm::BasicBlock::Create(context, "close_primitive", function);
+    auto done = llvm::BasicBlock::Create(context, "done", function);
+    builder.CreateBr(unused);
+    builder.SetInsertPoint(unused);
+    auto index = builder.CreateLoad(types._int, primitive_count);
+    builder.CreateCondBr(builder.CreateICmpULT(index, end), close, done);
+    builder.SetInsertPoint(close);
+    for (uint32_t corner = 0; corner < 3; corner++)
+      air.CreateSetMeshIndex(
+          builder.CreateAdd(builder.CreateMul(index, builder.getInt32(3)), builder.getInt32(corner)), first_slot
+      );
+    builder.CreateStore(builder.CreateAdd(index, one_const), primitive_count);
+    builder.CreateBr(unused);
+    builder.SetInsertPoint(done);
+    air.CreateSetMeshPrimitiveCount(builder.getInt32(max_vertex_out * threads));
+  }
 
   builder.CreateRetVoid();
   module.getOrInsertNamedMetadata("air.mesh")->addOperand(function_metadata);
@@ -932,7 +997,9 @@ convert_dxbc_vertex_for_geometry_shader(
 
   builder.CreateStore(warp_id, builder.CreateConstInBoundsGEP1_32(types._int, payload, 2));
 
-  air.CreateSetMeshProperties(air.getInt3(warp_primitive_count, pGeometryStage->gs_instance_count, 1));
+  auto threads = get_geometry_threads_per_mesh_threadgroup(pGeometryStage);
+  auto runs = warp_primitive_count * std::max(pGeometryStage->gs_instance_count, 1u);
+  air.CreateSetMeshProperties(air.getInt3((runs + threads - 1) / threads, 1, 1));
 
   builder.CreateBr(return_);
 

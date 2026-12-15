@@ -114,6 +114,7 @@ public:
     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
+      flags.set(BufferAllocationFlag::SuballocateFromOnePage);
       dynamic_ = new DynamicBuffer(buffer_.ptr(), flags);
     }
   }

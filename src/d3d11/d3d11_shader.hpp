@@ -7,7 +7,9 @@
 #include "d3d11_input_layout.hpp"
 #include "sha1/sha1_util.hpp"
 #include "log/log.hpp"
+#include <cstring>
 #include <variant>
+#include <vector>
 
 struct MTL_COMPILED_SHADER {
   /**
@@ -91,10 +93,14 @@ struct ShaderVariantVertex {
   ManagedInputLayout input_layout_handle;
   uint32_t gs_passthrough;
   bool rasterization_disabled;
+  bool provoking_last;
+  SM50_INDEX_BUFFER_FORMAT index_buffer_format;
   bool operator==(const this_type &rhs) const {
     return input_layout_handle == rhs.input_layout_handle &&
            gs_passthrough == rhs.gs_passthrough &&
-           rasterization_disabled == rhs.rasterization_disabled;
+           rasterization_disabled == rhs.rasterization_disabled &&
+           provoking_last == rhs.provoking_last &&
+           index_buffer_format == rhs.index_buffer_format;
   }
 };
 
@@ -104,11 +110,21 @@ struct ShaderVariantPixel {
   bool dual_source_blending;
   bool disable_depth_output;
   uint32_t unorm_output_reg_mask;
+  bool component_inputs;
+  bool fixed_conditions = false;
+  uint64_t condition_values = 0;
+  bool has_provided_inputs = false;
+  SM50_REGISTER_COMPONENTS provided_inputs = {};
   bool operator==(const this_type &rhs) const {
     return sample_mask == rhs.sample_mask &&
            dual_source_blending == rhs.dual_source_blending &&
            disable_depth_output == rhs.disable_depth_output &&
-           unorm_output_reg_mask == rhs.unorm_output_reg_mask;
+           unorm_output_reg_mask == rhs.unorm_output_reg_mask &&
+           component_inputs == rhs.component_inputs &&
+           fixed_conditions == rhs.fixed_conditions &&
+           condition_values == rhs.condition_values &&
+           has_provided_inputs == rhs.has_provided_inputs &&
+           !memcmp(&provided_inputs, &rhs.provided_inputs, sizeof(provided_inputs));
   }
 };
 
@@ -118,11 +134,15 @@ struct ShaderVariantTessellationVertexHull {
   ManagedShader vertex_shader_handle;
   SM50_INDEX_BUFFER_FORMAT index_buffer_format;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
+  uint32_t threads_per_patch;
   bool operator==(const this_type &rhs) const {
     return input_layout_handle == rhs.input_layout_handle &&
            vertex_shader_handle == rhs.vertex_shader_handle &&
            index_buffer_format == rhs.index_buffer_format &&
-           max_potential_tess_factor == rhs.max_potential_tess_factor;
+           max_potential_tess_factor == rhs.max_potential_tess_factor &&
+           max_group_vertices == rhs.max_group_vertices &&
+           threads_per_patch == rhs.threads_per_patch;
   }
 };
 
@@ -131,11 +151,15 @@ struct ShaderVariantTessellationDomain {
   ManagedShader hull_shader_handle;
   uint32_t gs_passthrough;
   uint32_t max_potential_tess_factor;
+  uint32_t max_group_vertices;
+  uint32_t threads_per_patch;
   bool rasterization_disabled;
   bool operator==(const this_type &rhs) const {
     return hull_shader_handle == rhs.hull_shader_handle &&
            gs_passthrough == rhs.gs_passthrough &&
            max_potential_tess_factor == rhs.max_potential_tess_factor &&
+           max_group_vertices == rhs.max_group_vertices &&
+           threads_per_patch == rhs.threads_per_patch &&
            rasterization_disabled == rhs.rasterization_disabled;
   }
 };
@@ -212,6 +236,8 @@ public:
   virtual MTL_SM50_SHADER_ARGUMENT *constant_buffers_info() = 0;
   virtual MTL_SM50_SHADER_ARGUMENT *arguments_info() = 0;
   virtual CompiledShader *get_shader(ShaderVariant variant) = 0;
+  virtual bool has_constant_conditions() = 0;
+  virtual const std::vector<SM50_CONSTANT_CONDITION> *constant_conditions() = 0;
   virtual const Sha1Digest& sha1() = 0;
   virtual void dump() = 0;
 
@@ -222,6 +248,27 @@ public:
 template <typename Variant>
 std::unique_ptr<CompiledShader>
 CreateVariantShader(MTLD3D11Device *, ManagedShader, Variant);
+
+inline ShaderVariantPixel
+WithInputsFrom(ShaderVariantPixel variant, ManagedShader pixel_shader, ManagedShader previous_stage) {
+  auto &declared = pixel_shader->reflection().Inputs;
+  auto &provided = previous_stage->reflection().Outputs;
+  for (unsigned reg = 0; reg < 32; reg++) {
+    for (unsigned component = 0; component < 4; component++) {
+      if (!declared.Types[reg][component])
+        continue;
+      variant.provided_inputs.Types[reg][component] = provided.Types[reg][component];
+      variant.has_provided_inputs |= provided.Types[reg][component] != declared.Types[reg][component];
+      if (variant.component_inputs || !provided.Types[reg][component])
+        continue;
+      variant.provided_inputs.FirstComponents[reg][component] = provided.FirstComponents[reg][component];
+      variant.has_provided_inputs |= provided.FirstComponents[reg][component] != declared.FirstComponents[reg][component];
+    }
+  }
+  if (!variant.has_provided_inputs)
+    variant.provided_inputs = {};
+  return variant;
+}
 
 } // namespace dxmt
 

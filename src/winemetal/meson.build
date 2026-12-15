@@ -4,7 +4,7 @@ winemetal_src = [
   'winemetal_thunks.c'
 ]
 
-winemetal_ld_args = []
+winemetal_ld_args = cpu_family == 'aarch64' ? ['-Wl,--allow-multiple-definition'] : []
 
 winemetal_link_depends = []
 

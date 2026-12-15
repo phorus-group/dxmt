@@ -154,6 +154,8 @@ public:
     if (auto dynamic = GetDynamicBuffer(pResource, &buffer_length, &bind_flag)) {
       if (!pMappedResource)
         return E_INVALIDARG;
+      if (bind_flag & D3D11_BIND_CONSTANT_BUFFER)
+        constants_changed_ = true;
       switch (MapType) {
       case D3D11_MAP_READ:
       case D3D11_MAP_WRITE:
@@ -370,7 +372,7 @@ public:
       if (ctx_state.has_dirty_op_since_last_event) {
         auto event_id = cmd_queue.GetNextEventSeqId();
         static_cast<MTLD3D11EventQuery *>(pAsync)->Issue(event_id);
-        InvalidateCurrentPass(true);
+        EndPassForFlush();
         EmitOP([event_id](ArgumentEncodingContext &enc) mutable {
           enc.signalEvent(event_id);
         });
@@ -383,7 +385,7 @@ public:
     }
     case D3D11_QUERY_TIMESTAMP: {
       if (auto query = static_cast<MTLD3D11TimestampQuery *>(pAsync)->End()) {
-        InvalidateCurrentPass(true);
+        EndPassForFlush();
         EmitOP([query = Rc(query)](ArgumentEncodingContext &enc) mutable {
           enc.sampleTimestamp(std::move(query));
         });
@@ -421,14 +423,17 @@ public:
       return E_INVALIDARG;
 
     HRESULT hr = S_FALSE;
+    bool submitted = false;
 
     D3D11_QUERY_DESC desc;
     ((ID3D11Query *)pAsync)->GetDesc(&desc);
     switch (desc.Query) {
     case D3D11_QUERY_EVENT:
     case D3D11_QUERY_TIMESTAMP_DISJOINT: {
-      switch (static_cast<MTLD3D11EventQuery *>(pAsync)->CheckEventState(cmd_queue.SignaledEventSeqId())) {
+      auto query = static_cast<MTLD3D11EventQuery *>(pAsync);
+      switch (query->CheckEventState(cmd_queue.SignaledEventSeqId())) {
       case EventState::Pending:
+        submitted = query->SignaledAt() <= cmd_queue.SubmittedEventSeqId();
         break;
       case EventState::Stall:
         GetDataFlags &= ~D3D11_ASYNC_GETDATA_DONOTFLUSH;
@@ -486,7 +491,8 @@ public:
     }
     if (hr == S_FALSE && (GetDataFlags & D3D11_ASYNC_GETDATA_DONOTFLUSH) == 0) {
       cmd_queue.CurrentFrameStatistics().event_stall++;
-      Flush();
+      if (!submitted)
+        Flush();
     }
     return hr;
   }
@@ -503,10 +509,11 @@ public:
     std::lock_guard<d3d11_device_mutex> lock(mutex);
 
     if (ctx_state.has_dirty_op_since_last_event || promote_flush) {
-      InvalidateCurrentPass(true);
-      Commit();
+      EndPassForFlush();
+      Commit(!hEvent);
     }
     if (hEvent) {
+
       auto shared_event_listener = cmd_queue.GetSharedEventListener();
       MTLSharedEvent_setWin32EventAtValue(
           cmd_queue.event, shared_event_listener, hEvent, cmd_queue.GetCurrentEventSeqId()
@@ -601,10 +608,10 @@ public:
   };
 
   void
-  Commit() override {
+  Commit(bool joinable = false) override {
     promote_flush = false;
     D3D11_ASSERT(cmdbuf_state == CommandBufferState::Idle);
-    ctx_state.cmd_queue.CommitCurrentChunk();
+    ctx_state.cmd_queue.CommitCurrentChunk(joinable);
     ctx_state.has_dirty_op_since_last_event = false;
   };
 
@@ -613,6 +620,7 @@ public:
     auto fence = static_cast<MTLD3D11Fence *>(pFence);
 
     InvalidateCurrentPass();
+    cmd_queue.CurrentChunk()->synchronizes_ = true;
     EmitOP([event = fence->event, Value](ArgumentEncodingContext &enc) mutable {
       enc.signalEvent(std::move(event), Value);
     });
@@ -626,6 +634,7 @@ public:
     auto fence = static_cast<MTLD3D11Fence *>(pFence);
 
     Flush();
+    cmd_queue.CurrentChunk()->synchronizes_ = true;
     EmitOP([event = fence->event, Value](ArgumentEncodingContext &enc) mutable {
       enc.waitEvent(std::move(event), Value);
     });
@@ -674,6 +683,7 @@ public:
     return resource->keyedMutex()->acquire(
         [&](uint64_t fence) {
           InvalidateCurrentPass(true);
+          cmd_queue.CurrentChunk()->synchronizes_ = true;
           EmitOP([event = resource->keyedMutex()->sharedEvent(), fence](ArgumentEncodingContext &enc) mutable {
             enc.waitEvent(std::move(event), fence);
           });
@@ -691,6 +701,7 @@ public:
     return resource->keyedMutex()->release(
         [&](uint64_t fence) {
           InvalidateCurrentPass(true);
+          cmd_queue.CurrentChunk()->synchronizes_ = true;
           EmitOP([event = resource->keyedMutex()->sharedEvent(), fence](ArgumentEncodingContext &enc) mutable {
             enc.signalEvent(std::move(event), fence);
           });
@@ -701,6 +712,13 @@ public:
   }
 
 private:
+  void
+  EndPassForFlush() {
+    if (IsInsideRenderPass())
+      cmd_queue.CurrentChunk()->ends_inside_pass_ = true;
+    InvalidateCurrentPass(true);
+  }
+
   std::vector<Com<MTLD3D11OcclusionQuery>> pending_occlusion_queries;
   CommandQueue &cmd_queue;
   ContextInternalState ctx_state;

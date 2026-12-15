@@ -698,6 +698,35 @@ ArgumentEncodingContext::startBlitPass() {
   return encoder_info;
 }
 
+static bool
+isDraw(uint16_t type) {
+  return (type == WMTRenderCommandDXMTProvokingLastDraw) || (type >= WMTRenderCommandDraw && type <= WMTRenderCommandDrawMeshThreadgroupsIndirect) ||
+         (type >= WMTRenderCommandDXMTGeometryDraw && type <= WMTRenderCommandDXMTGeometryDrawIndexedIndirect) ||
+         (type >= WMTRenderCommandDXMTTessellationMeshDraw && type <= WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect);
+}
+
+void
+ArgumentEncodingContext::countSceneDraws(RenderEncoderData *encoder) {
+  uint32_t width = 0, height = 0, draws = 0;
+  auto &sizes = currentFrameStatistics().scene_sizes;
+  auto add = [&] {
+    if (draws && width > height && width <= height * 4 && width >= 320)
+      sizes.add(width, height, draws);
+    draws = 0;
+  };
+  for (auto cmd = (wmtcmd_base *)&encoder->cmd_head; cmd; cmd = (wmtcmd_base *)cmd->next.get()) {
+    if (cmd->type == WMTRenderCommandSetViewports) {
+      add();
+      auto viewport = (WMTViewport *)((wmtcmd_render_setviewports *)cmd)->viewports.get();
+      width = uint32_t(viewport->width);
+      height = uint32_t(viewport->height);
+    } else if (isDraw(cmd->type)) {
+      draws++;
+    }
+  }
+  add();
+}
+
 void
 ArgumentEncodingContext::endPass() {
   assert(encoder_current);
@@ -708,6 +737,8 @@ ArgumentEncodingContext::endPass() {
     if (encoder_current->type == EncoderType::Render) {
       vro_state_.endEncoder();
       auto render_encoder = static_cast<RenderEncoderData *>(encoder_current);
+      if (queue_.CountsScenes() && render_encoder->depth.attachment)
+        countSceneDraws(render_encoder);
 
       if (render_encoder->depth.attachment && !(render_encoder->dsv_readonly_flags & 1))
         access<PipelineStage::Pixel>(
@@ -850,15 +881,46 @@ ArgumentEncodingContext::resolveRenderPassBarrier() {
 }
 
 void
-ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id) {
+ArgumentEncodingContext::$$resetEncodingHeap() {
   current_buffer_chunk_ = 0;
   cpu_buffer_ = cpu_buffer_chunks_[current_buffer_chunk_].ptr;
   cpu_buffer_offset_ = 0;
+}
+
+void
+ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id) {
   seq_id_ = seq_id;
   frame_id_ = frame_id;
 }
 
 constexpr unsigned kEncoderOptimizerThreshold = 64;
+
+void
+ArgumentEncodingContext::trackPassContinuation(const EncoderData *chunk_head, bool inside_pass) {
+  bool first = true;
+  for (auto encoder = chunk_head->next; encoder; encoder = encoder->next) {
+    if (encoder->type != EncoderType::Render && encoder->type != EncoderType::Clear)
+      continue;
+    PassTargets targets{};
+    bool loads = encoder->type == EncoderType::Render;
+    if (loads) {
+      auto render = static_cast<const RenderEncoderData *>(encoder);
+      for (unsigned i = 0; i < render->render_target_count; i++) {
+        targets.colors[i] = render->colors[i].attachment.ptr();
+        loads &= !targets.colors[i] || render->colors[i].load_action == WMTLoadActionLoad;
+      }
+      targets.depth = render->depth.attachment.ptr();
+      targets.stencil = render->stencil.attachment.ptr();
+    }
+    if (first && last_inside_pass_)
+      pass_continuations_ = loads && targets == last_targets_ ? std::min(pass_continuations_ + 2, kMaxPassContinuations)
+                                                              : std::max(pass_continuations_ - 1, 0);
+    first = false;
+    last_targets_ = targets;
+  }
+  if (!first)
+    last_inside_pass_ = inside_pass;
+}
 
 QueryReadbacks
 ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId, uint64_t event_seq_id) {
@@ -874,7 +936,16 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
     EncoderData *current = encoder_head.next;
     while (current) {
       encoders[encoder_index++] = current;
-      current = current->next;
+      auto next = current->next;
+      if (current->type == EncoderType::SignalEvent) {
+        auto signal = static_cast<SignalEventData *>(current);
+        if (signal->event == queue_.event && signal->value < event_seq_id) {
+          signal->~SignalEventData();
+          signal->next = nullptr;
+          signal->type = EncoderType::Null;
+        }
+      }
+      current = next;
     }
     assert(encoder_index == encoder_count);
   }

@@ -27,6 +27,7 @@
 #include "wsi_window.hpp"
 #include "dxmt_info.hpp"
 #include "dxmt_presenter.hpp"
+#include <cmath>
 #include <atomic>
 #include <mutex>
 #include <chrono>
@@ -149,13 +150,21 @@ public:
       if (env::getEnvVar("DXMT_METALFX_SPATIAL_SWAPCHAIN") == "auto") {
         fit_window_ = true;
         std::lock_guard lock(measure_mutex_);
-        auto keep = env::getEnvVar("DXMT_METALFX_MEASURE_KEEP");
+        auto number = [](const char *name) {
+          auto text = env::getEnvVar(name);
+          return text.empty() ? 0.0 : std::strtod(text.c_str(), nullptr);
+        };
         char module[MAX_PATH] = {};
         GetModuleFileNameA(nullptr, module, MAX_PATH);
         std::string exe = module;
         Win32MeasureFiles files;
-        measure_.Start(env::getEnvVar("DXMT_METALFX_MEASURE"), keep.empty() ? 0.97 : std::stod(keep),
-                       exe.substr(exe.find_last_of("\\/") + 1), MeasureNow(), files);
+        double known_fps = 0, known_gpu = 0;
+        sscanf(env::getEnvVar("DXMT_METALFX_MEASURE_KNOWN").c_str(), "%lf/%lf", &known_fps, &known_gpu);
+        measure_.Start({env::getEnvVar("DXMT_METALFX_MEASURE"), exe.substr(exe.find_last_of("\\/") + 1),
+                        env::getEnvVar("WINE_RENDER_SCALE"), number("DXMT_METALFX_MEASURE_LIMIT"), number("DXMT_METALFX_MEASURE_PASSES"), known_fps, known_gpu},
+                       MeasureNow(), files);
+        if (measure_.Active())
+          pDevice->GetDXMTDevice().queue().CountGpuTime(known_gpu <= 0);
       } else {
         scale_factor = std::max(Config::getInstance().getOption<float>("d3d11.metalSpatialUpscaleFactor", 2), 1.0f);
       }
@@ -528,22 +537,16 @@ public:
     output_height_ = desc_.Height * scale_factor;
     upscale_ = EnableMetalFX && scale_factor > 1.0f;
     if (fit_window_) {
-      uint32_t window_width = 0, window_height = 0;
-      wsi::getWindowSize(hWnd, &window_width, &window_height);
-      UINT window_dpi = GetDpiForWindow(hWnd);
-      auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-      UINT system_dpi = GetDpiForSystem();
-      if (previous)
-        SetThreadDpiAwarenessContext(previous);
-      if (window_dpi && system_dpi > window_dpi) {
-        window_width = window_width * system_dpi / window_dpi;
-        window_height = window_height * system_dpi / window_dpi;
-      }
-      upscale_ = window_width > desc_.Width && window_height > desc_.Height;
+      auto [window, screen] = WindowInScreenPixels();
+      window_ = window;
+      screen_ = screen;
+      upscale_ = uint32_t(window.cx) > desc_.Width && uint32_t(window.cy) > desc_.Height;
       if (upscale_) {
-        output_width_ = window_width;
-        output_height_ = window_height;
+        output_width_ = window.cx;
+        output_height_ = window.cy;
       }
+      Logger::info(str::format("Swap chain ", desc_.Width, "x", desc_.Height, upscale_ ? " upscaled to " : " shown at ", window.cx, "x", window.cy,
+                               " on a screen of ", screen.cx, "x", screen.cy));
     }
 
     ApplyLayerProps();
@@ -831,7 +834,7 @@ public:
     bool upscaled_present = false;
     if constexpr (EnableMetalFX) {
       MeasureFrame();
-      if (upscale_ && !measure_.Plain() && !measure_.Off()) {
+      if (upscale_) {
         upscaled_present = true;
         chunk->emitcc([
           this, vsync_duration, backbuffer = backbuffer_->texture(),
@@ -907,6 +910,31 @@ public:
     void Remove(const std::string &path) override { DeleteFileA(path.c_str()); }
   };
 
+  std::pair<SIZE, SIZE> WindowInScreenPixels() {
+    uint32_t width = 0, height = 0;
+    wsi::getWindowSize(hWnd, &width, &height);
+    MONITORINFO seen = {.cbSize = sizeof(seen)};
+    HMONITOR monitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+    auto previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hWnd));
+    GetMonitorInfoW(monitor, &seen);
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    MONITORINFOEXW real = {};
+    real.cbSize = sizeof(real);
+    GetMonitorInfoW(monitor, &real);
+    DEVMODEW own = {};
+    own.dmSize = sizeof(own);
+    BOOL has_own = EnumDisplaySettingsW(real.szDevice, ENUM_REGISTRY_SETTINGS, &own);
+    if (previous)
+      SetThreadDpiAwarenessContext(previous);
+    auto size = [](const RECT &rect) { return SIZE{rect.right - rect.left, rect.bottom - rect.top}; };
+    SIZE from = size(seen.rcMonitor), current = size(real.rcMonitor);
+    SIZE screen = has_own ? SIZE{LONG(own.dmPelsWidth), LONG(own.dmPelsHeight)} : current;
+    if (from.cx <= 0 || from.cy <= 0 || current.cx <= 0 || current.cy <= 0)
+      return {{LONG(width), LONG(height)}, screen};
+    double zoom = std::min(double(screen.cx) / current.cx, double(screen.cy) / current.cy);
+    return {{LONG(std::lround(double(width) * current.cx / from.cx * zoom)), LONG(std::lround(double(height) * current.cy / from.cy * zoom))}, screen};
+  }
+
   void MeasureFrame() {
     std::lock_guard lock(measure_mutex_);
     if (!measure_.Active())
@@ -919,12 +947,18 @@ public:
       return process == GetCurrentProcessId() && !IsIconic(hWnd);
     };
     Win32MeasureFiles files;
-    measure_.Frame(MeasureNow(), last_render_passes_.load(std::memory_order_relaxed), in_front,
-                   {upscale_, desc_.Width, desc_.Height, output_width_, output_height_}, files);
+    measure_.Frame(MeasureNow(), last_render_passes_.load(std::memory_order_relaxed),
+                   device_->GetDXMTDevice().queue().GpuTime(), in_front,
+                   {desc_.Width, desc_.Height, uint32_t(window_.cx), uint32_t(window_.cy), uint32_t(screen_.cx), uint32_t(screen_.cy),
+                    last_scene_width_.load(std::memory_order_relaxed), last_scene_height_.load(std::memory_order_relaxed)},
+                   files);
   }
 
   void UpdateStatistics(const FrameStatisticsContainer& statistics, uint64_t frame_id) {
     last_render_passes_.store(statistics.at(frame_id - 1).render_pass_count, std::memory_order_relaxed);
+    auto scene = statistics.at(frame_id - 1).scene_sizes.most();
+    last_scene_width_.store(scene.width, std::memory_order_relaxed);
+    last_scene_height_.store(scene.height, std::memory_order_relaxed);
     hud.begin();
     auto &frame = statistics.at(frame_id - 1); // show the previous one frame statistics
     auto &average = statistics.average();
@@ -1202,6 +1236,10 @@ private:
   bool upscale_ = false;
   uint32_t output_width_ = 0;
   uint32_t output_height_ = 0;
+  std::atomic<uint32_t> last_scene_width_ = 0;
+  std::atomic<uint32_t> last_scene_height_ = 0;
+  SIZE window_ = {};
+  SIZE screen_ = {};
   static inline Measure measure_;
   static inline std::mutex measure_mutex_;
   std::atomic<uint32_t> last_render_passes_ = 0;
